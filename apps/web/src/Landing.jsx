@@ -29,15 +29,18 @@ const ago = (iso, lang) => {
   if (!iso) return '';
   const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
   if (lang === 'en') {
+    const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'} ago`;
     if (m < 1) return 'just now';
-    if (m < 60) return `${m} minutes ago`;
+    if (m < 60) return s(m, 'minute');
     const h = Math.round(m / 60);
-    return h < 24 ? `${h} hours ago` : `${Math.round(h / 24)} days ago`;
+    return h < 24 ? s(h, 'hour') : s(Math.round(h / 24), 'day');
   }
+  // The noun agrees with the number: «قبل ساعة»، «قبل ساعتين»، «قبل ٣ ساعات»، «قبل ١١ ساعة».
+  const ar = (n, one, two, few, many) => (n === 1 ? `قبل ${one}` : n === 2 ? `قبل ${two}` : `قبل ${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`);
   if (m < 1) return 'الآن';
-  if (m < 60) return `قبل ${m} دقيقة`;
+  if (m < 60) return ar(m, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة');
   const h = Math.round(m / 60);
-  return h < 24 ? `قبل ${h} ساعة` : `قبل ${Math.round(h / 24)} يوم`;
+  return h < 24 ? ar(h, 'ساعة', 'ساعتين', 'ساعات', 'ساعة') : ar(Math.round(h / 24), 'يوم', 'يومين', 'أيام', 'يوماً');
 };
 
 export default function Landing({ loading, authError }) {
@@ -74,8 +77,10 @@ export default function Landing({ loading, authError }) {
 
   useEffect(() => {
     supabase.rpc('board_summary').then(({ data }) => setSummary(data?.[0] ?? null));
+    // The newest in Saudi Arabia: the page speaks to people looking for work there, and a list
+    // that led with Jordan and the Emirates said otherwise.
     supabase.from('jobs').select('title, company, country, first_seen')
-      .eq('is_open', true).order('first_seen', { ascending: false }).limit(6)
+      .eq('is_open', true).eq('country', 'sa').order('first_seen', { ascending: false }).limit(6)
       .then(({ data }) => setRecent(data ?? []));
     supabase.from('jobs').select('company').eq('is_open', true)
       .then(({ data }) => setCompanies([...new Set((data ?? []).map((j) => j.company))].filter(Boolean)));
@@ -157,7 +162,9 @@ export default function Landing({ loading, authError }) {
         </div>
         {recent.map((j, i) => (
           <div className="board-row" key={i}>
-            <span className="t">{j.title}</span>
+            {/* Its own direction, so an English title is cut at its end — in the Arabic page it
+                was cut at its start: «…e project exposure». */}
+            <span className="t" dir="auto">{j.title}</span>
             <span className="c">{j.company} / {COUNTRY[lang][j.country] ?? '—'}</span>
             <span className="w">{ago(j.first_seen, lang)}</span>
           </div>

@@ -564,7 +564,9 @@ button.deck-auto { display: block; line-height: 1.6; }
 .app-acts .btn { margin: 0; flex: 1; min-height: 44px; text-align: center; }
 
 
-/* ── filters, at the top of the jobs ─────────────────────────────────────
+/* ── filters, at the top of the jobs
+   (Class «fpick», not «pick»: .pick is the box of a question's options in «طلباتي», and these
+   rules took it over in Nov 2026, squeezing those options into a 38px pill.) ─────────────────────────────────────
    A search field, then one row of pills that scrolls sideways on a phone. Each pill is the
    browser's own select (so a phone opens its own picker) wearing the chip's shape; one that
    is not at its default turns blue, so what is narrowing the list is visible at a glance. */
@@ -585,23 +587,23 @@ button.deck-auto { display: block; line-height: 1.6; }
 .filters-search input[type=search] { -webkit-appearance: none; appearance: none; }
 .filters-search input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .filters-row { margin-bottom: 8px; }
-.pick {
+.fpick {
   position: relative; flex: none; display: inline-flex; align-items: center;
   height: 38px; border-radius: 999px; border: 1px solid var(--line); background: var(--raise);
   color: var(--dim); font-size: 13.5px; font-weight: 700; white-space: nowrap; cursor: pointer;
 }
-.pick select {
+.fpick select {
   appearance: none; -webkit-appearance: none; width: auto; height: 100%; min-height: 0; line-height: 1;
   border: 0; background: none; color: inherit; font: inherit; margin: 0; cursor: pointer; border-radius: 999px;
   /* Every side set: the touch-screen rule gives a select 10px top and bottom, which in a 38px
      pill cut the words in half. */
   padding: 0 14px; padding-inline-end: 30px;
 }
-.pick select:focus-visible { outline: 2px solid var(--blue-soft); outline-offset: 2px; }
-.pick-caret { position: absolute; inset-inline-end: 12px; pointer-events: none; opacity: .8; }
-.pick.on { background: var(--blue); border-color: var(--blue); color: #fff; }
-.pick option { color: #000; }
-.pick-toggle { padding-inline: 14px; font: inherit; font-size: 13.5px; font-weight: 700; margin: 0; }
+.fpick select:focus-visible { outline: 2px solid var(--blue-soft); outline-offset: 2px; }
+.fpick-caret { position: absolute; inset-inline-end: 12px; pointer-events: none; opacity: .8; }
+.fpick.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.fpick option { color: #000; }
+.fpick-toggle { padding-inline: 14px; font: inherit; font-size: 13.5px; font-weight: 700; margin: 0; }
 .filters-count { margin: 0; font-size: 13px; color: var(--faint); }
 .filters-count .linkish { font-size: 13px; }
 

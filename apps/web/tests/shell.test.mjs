@@ -37,7 +37,7 @@ try {
   await page.waitForSelector('.filters-count', { timeout: 20000 });
 
   // ١) الفلاتر فوق
-  check('بحث وستة فلاتر فوق الوظائف', (await page.locator('.filters-search input').count()) === 1 && (await page.locator('.filters-row .pick').count()) === 6);
+  check('بحث وستة فلاتر فوق الوظائف', (await page.locator('.filters-search input').count()) === 1 && (await page.locator('.filters-row .fpick').count()) === 6);
   const countText = async () => (await page.locator('.filters-count').textContent()).trim();
   await page.screenshot({ path: `${shots}/shell-jobs.png` });
 
@@ -47,7 +47,7 @@ try {
   const where = await page.locator('article.card p.muted').allTextContents();
   check('اختيار جدة يعرض وظائف جدة فقط', where.length > 0 && where.every((w) => /جدة/.test(w)),
     `${await countText()} · ${where.slice(0, 3).join(' | ')}`);
-  check('الفلتر المختار يظهر أزرق', await page.locator('.pick.on').count() === 1);
+  check('الفلتر المختار يظهر أزرق', await page.locator('.fpick.on').count() === 1);
 
   await page.locator('select[aria-label="الخبرة"]').selectOption('fresh');
   await page.waitForTimeout(500);
@@ -59,7 +59,7 @@ try {
   check('بحث بلا نتائج يقول ذلك', /لا وظائف/.test(await countText()));
   await page.locator('.filters-count .linkish').click();
   await page.waitForTimeout(800);
-  check('«مسح الفلاتر» يعيد كل شيء', (await page.locator('.pick.on').count()) === 0 && (await page.locator('.filters-search input').inputValue()) === '');
+  check('«مسح الفلاتر» يعيد كل شيء', (await page.locator('.fpick.on').count()) === 0 && (await page.locator('.filters-search input').inputValue()) === '');
   check('الفلاتر تُذكر بلا كلمات البحث', await page.evaluate(() => JSON.parse(localStorage.getItem('qaddim:filters') || '{}').q === ''));
 
   // البحث بالاسم والمجالات — على كل الوظائف، لا على أحدث ٦٠٠ فقط

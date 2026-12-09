@@ -197,11 +197,11 @@ function passes({ job }, f) {
 /** One filter as a pill. A native select, so a phone opens its own picker. */
 function Pick({ label, value, def, options, onPick }) {
   return (
-    <label className={'pick' + (value !== def ? ' on' : '')}>
+    <label className={'fpick' + (value !== def ? ' on' : '')}>
       <select value={value} aria-label={label} onChange={(e) => onPick(e.target.value)}>
         {options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
       </select>
-      <svg className="pick-caret" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
+      <svg className="fpick-caret" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
         <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     </label>
@@ -225,7 +225,7 @@ function JobFilters({ f, set, count, profile, counts, dropped }) {
         <Pick label="نمط العمل" value={f.mode} def="any" options={MODE_OPTS} onPick={(v) => set({ mode: v })} />
         <Pick label="تاريخ النشر" value={f.age} def="any" options={AGE_OPTS} onPick={(v) => set({ age: v })} />
         <Pick label="المجال" value={f.field} def="mine" options={fieldOpts(counts)} onPick={(v) => set({ field: v })} />
-        <button type="button" className={'pick pick-toggle' + (f.auto ? ' on' : '')} aria-pressed={f.auto}
+        <button type="button" className={'fpick fpick-toggle' + (f.auto ? ' on' : '')} aria-pressed={f.auto}
           onClick={() => set({ auto: !f.auto })}>يقدَّم عنك تلقائياً</button>
       </div>
       {count !== null && (
@@ -1648,6 +1648,7 @@ function Questions({ rows, profile, onProfile, onDone }) {
   const [draft, setDraft] = useState({});
   const [always, setAlways] = useState({});
   const [busy, setBusy] = useState(false);
+  const [nudge, setNudge] = useState(false);   // «احفظ» pressed with nothing written
 
   const { list, waiting, soon } = useMemo(() => {
     const byWords = new Map(), waiting = [];
@@ -1739,8 +1740,10 @@ function Questions({ rows, profile, onProfile, onDone }) {
         // at the far right of a question that starts at the left reads as belonging elsewhere.
         <div className="field" key={x.k} dir={/[\u0600-\u06FF]/.test(x.q) ? 'rtl' : 'ltr'}>
           <label htmlFor={`q${i}`}>{x.q}</label>
-          <p className="hint" dir="auto">
-            {x.from.join('، ')}
+          <p className="hint" dir="rtl">
+            {/* Which application asks it. A bare company name under the question read as the
+                field's own label ("Carrier" above an empty box). */}
+            في طلبك لدى <bdi>{x.from.join('، ')}</bdi>
             {x.jobId ? ' · لهذه الوظيفة وحدها: جوابه يختلف من بلد لآخر' : x.why && x.why !== NO_ANSWER ? ` · ${x.why}` : ''}
           </p>
           {x.options && x.options.length <= 5
@@ -1765,10 +1768,12 @@ function Questions({ rows, profile, onProfile, onDone }) {
         </div>
       ))}
       <div className="formbar">
-        <button className="btn btn-go btn-lg" disabled={busy || !written.length} onClick={save}>
+        {/* Never greyed out for being empty — a dim «احفظ» read as broken. Pressed with nothing
+            written, it says what to do instead. */}
+        <button className="btn btn-go btn-lg" disabled={busy} onClick={() => (written.length ? save() : setNudge(true))}>
           {busy ? '…' : 'احفظ'}
         </button>
-        <span className="faint">{written.length} من {list.length}</span>
+        <span className="faint">{nudge && !written.length ? 'اكتب جواباً واحداً على الأقل' : `${written.length} من ${list.length}`}</span>
       </div>
     </div>
   );
@@ -2057,7 +2062,14 @@ function Applications({ user, profile, onProfile }) {
     const proven = rows
       .filter((r) => sentOf(r)?.outcome === 'confirmed')
       .sort((a, b) => String(sentOf(b).verified_at ?? b.auto_at).localeCompare(String(sentOf(a).verified_at ?? a.auto_at)));
-    const notYet = rows.filter((r) => sentOf(r)?.outcome !== 'confirmed' && !['closed', 'withdrawn'].includes(r.status)).length;
+    // Interviews and offers lead: the owner put them there, and they are what the search is for.
+    // Applications the owner marked as sent themselves are theirs to see — under their own
+    // name, «قدّمتَ بنفسك», never counted as «أُرسل»: that word stays for what the employer's
+    // own page confirmed.
+    const progressing = rows.filter((r) => ['interview', 'offer'].includes(r.status));
+    const byOwner = rows.filter((r) => r.status === 'applied' && sentOf(r)?.outcome !== 'confirmed');
+    const notYet = rows.filter((r) => sentOf(r)?.outcome !== 'confirmed'
+      && !['closed', 'withdrawn', 'interview', 'offer', 'applied'].includes(r.status)).length;
     const when = (iso) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('ar-SA-u-ca-gregory-nu-latn', { day: 'numeric', month: 'long' }) : ''; };
     // What only its owner can move. This view used to show the sent ones and nothing else, and
     // twenty applications sat stopped for days with nobody told: "only what was sent" must not
@@ -2106,8 +2118,20 @@ function Applications({ user, profile, onProfile }) {
             <hr className="rule" />
           </div>
         )}
+        {progressing.length > 0 && (
+          <>
+            <p className="section" style={{ color: 'var(--good)' }}>مقابلات وعروض · {progressing.length}</p>
+            {progressing.map((row) => (
+              <article className="card app-line app-progress" key={row.id}>
+                <p className="app-title"><bdi>{row.job?.title}</bdi></p>
+                <p className="app-where">{row.job?.company}{AR_CITY[row.job?.city] ? ` · ${AR_CITY[row.job.city]}` : ''}</p>
+                <p className="app-verdict" style={{ color: 'var(--good)' }}>{row.status === 'offer' ? 'عرض وظيفي 🎉' : 'مقابلة'}</p>
+              </article>
+            ))}
+          </>
+        )}
         <p className="apps-sum">أُرسل فعلاً: <b>{proven.length}</b></p>
-        {!proven.length && (
+        {!proven.length && !byOwner.length && !progressing.length && (
           <div className="card">
             <p style={{ margin: 0 }}>لم يُرسل أي طلب بعد.</p>
             <p className="faint" style={{ margin: '6px 0 0' }}>يظهر هنا الطلب حين تؤكّد صفحة الشركة نفسها أنها استلمته — لا قبل.</p>
@@ -2115,12 +2139,24 @@ function Applications({ user, profile, onProfile }) {
         )}
         {proven.map((row) => (
           <article className="card app-line app-sent" key={row.id}>
-            <p className="app-title">{row.job?.title}</p>
+            <p className="app-title"><bdi>{row.job?.title}</bdi></p>
             <p className="app-where">{row.job?.company}{AR_CITY[row.job?.city] ? ` · ${AR_CITY[row.job.city]}` : ''}</p>
             <p className="app-verdict">أُرسل ✓ {when(sentOf(row).verified_at || row.auto_at)}</p>
             {sentOf(row).evidence?.said && <p className="faint" dir="auto" style={{ margin: '6px 0 0', fontSize: 13 }}>الشركة قالت: «{sentOf(row).evidence.said.slice(0, 90)}»</p>}
           </article>
         ))}
+        {byOwner.length > 0 && (
+          <>
+            <p className="section">قدّمتَ بنفسك · {byOwner.length}</p>
+            {byOwner.map((row) => (
+              <article className="card app-line" key={row.id}>
+                <p className="app-title"><bdi>{row.job?.title}</bdi></p>
+                <p className="app-where">{row.job?.company}{AR_CITY[row.job?.city] ? ` · ${AR_CITY[row.job.city]}` : ''}</p>
+                <p className="app-verdict faint">{row.applied_on ? `قلتَ إنك قدّمت · ${when(row.applied_on)}` : 'قلتَ إنك قدّمت'}</p>
+              </article>
+            ))}
+          </>
+        )}
         <p className="deck-foot">
           {notYet > 0 && <>لم يُرسل بعد: {notYet} · </>}
           <button type="button" className="linkish" onClick={() => showAs('full')}>العرض المفصّل</button>

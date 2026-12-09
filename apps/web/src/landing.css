@@ -53,6 +53,8 @@
 .board-row { display: grid; grid-template-columns: 1fr auto auto; gap: 14px; align-items: center; padding: 14px 20px; border-bottom: 1px solid #11161f; font-size: 14px; }
 .board-row:last-child { border-bottom: none; }
 .board-row .t { color: #fff; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An English title keeps its own direction (dir=auto) but still sits on the Arabic page's side. */
+[dir="rtl"] .board-row .t { text-align: right; }
 .board-row .c, .board-row .w { color: var(--faint); font-size: 13px; white-space: nowrap; }
 
 /* ── sections ─────────────────────────────────────────────────────────── */
