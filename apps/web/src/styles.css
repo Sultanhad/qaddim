@@ -721,3 +721,4 @@ button.deck-auto { display: block; line-height: 1.6; }
 .deck-need-cv { margin: 0 0 12px; }
 .deck-need-h { margin: 0 0 8px; font-size: 14px; font-weight: 700; color: var(--warn); }
 .deck-need-cv .cv-card { margin: 0; border-color: var(--warn); }
+.boot { min-height: 100vh; background: var(--bg); }

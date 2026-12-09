@@ -83,6 +83,31 @@ await page.waitForTimeout(500);
 await openBox();
 check('يتذكّر آخر بريد', (await page.locator('.lp-signin input').first().inputValue()) === 'flow-ui@example.com');
 
+// ٤) الصفحة الرئيسية وحدها لمن لم يدخل، ثم التطبيق لحظة الدخول بالرمز
+// The app is a separate file now: a visitor must not download it, and signing in with the code
+// from the landing page must open it at once — the one path that crosses the two files.
+{
+  const who = `authtest+box-${Date.now()}@example.com`;
+  const link = await admin('/auth/v1/admin/generate_link', { method: 'POST', body: JSON.stringify({ type: 'magiclink', email: who }) }).then((r) => r.json());
+  const p2 = await browser.newPage({ viewport: { width: 430, height: 940 } });
+  const chunks = [];
+  p2.on('request', (r) => { const m = r.url().match(/assets\/(App|Landing)-[^/]+\.js/); if (m) chunks.push(m[1]); });
+  await p2.goto(base, { waitUntil: 'networkidle' });
+  check('الزائر لا يحمّل ملف التطبيق', chunks.includes('Landing') && !chunks.includes('App'), chunks.join(','));
+  await p2.route('**/auth/v1/otp*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await p2.locator('.lp-nav button.btn-white').first().click();
+  await p2.locator('.lp-signin input').first().fill(who);
+  await p2.locator('.lp-signin form button').first().click();
+  await p2.waitForSelector('.code-row input', { timeout: 10000 });
+  await p2.locator('.code-row input').fill(link.email_otp);
+  await p2.locator('.code-row button').click();
+  // A new account lands on the first-run questions; either way it is the app, not the landing.
+  const opened = await p2.waitForSelector('.tabbar, .appbar, .hero h1', { timeout: 20000 }).then(() => true).catch(() => false);
+  check('الدخول بالرمز من الصفحة الرئيسية يفتح التطبيق', opened && chunks.includes('App') && (await p2.locator('.lp-nav').count()) === 0, chunks.join(','));
+  if (link.user?.id || link.id) await admin(`/auth/v1/admin/users/${link.user?.id || link.id}`, { method: 'DELETE' });
+  await p2.close();
+}
+
 console.log(errs.length ? '\n✗ أخطاء: ' + errs.slice(0, 3).join(' | ') : '\n✓ لا أخطاء في المتصفح');
 await browser.close();
 console.log(fails ? `✗ ${fails} إخفاق` : '✓ كل فحوص الدخول نجحت');
