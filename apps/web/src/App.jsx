@@ -194,6 +194,29 @@ function passes({ job }, f) {
   return true;
 }
 
+/**
+ * The same job posted many times — Napco listed "Machine Operator" in Dammam 17 times — is one
+ * card, not seventeen. Grouped by title, company and place, best first (the list arrives sorted).
+ * The card stands for its best posting; the others ride along as `_siblings`, so «لا يهمني»
+ * hides all of them and «يهمني» applies to one.
+ */
+function groupSame(list) {
+  const by = new Map();
+  for (const x of list) {
+    const k = `${String(x.job.title).trim().toLowerCase().replace(/\s+/g, ' ')}|${x.job.company}|${x.job.city ?? x.job.location}`;
+    const g = by.get(k);
+    if (g) g.job._siblings.push(x.job.id);
+    else by.set(k, { ...x, job: { ...x.job, _siblings: [] } });
+  }
+  return [...by.values()];
+}
+/** «شاغران»، «٣ شواغر»، «١٧ شاغراً». */
+function openingsAr(n) {
+  if (n === 2) return 'شاغران';
+  return `${n} ${n % 100 >= 3 && n % 100 <= 10 ? 'شواغر' : 'شاغراً'}`;
+}
+const Openings = ({ job }) => (job._siblings?.length ? <span className="openings">{openingsAr(job._siblings.length + 1)}</span> : null);
+
 /** One filter as a pill. A native select, so a phone opens its own picker. */
 function Pick({ label, value, def, options, onPick }) {
   return (
@@ -367,7 +390,7 @@ const TABS = [
 ];
 // Pages opened from the account, with the name their bar shows. Their tab is «الحساب».
 const UNDER_ACCOUNT = { profile: 'ملف التقديم', settings: 'البحث والتقديم', help: 'كيف يشتغل', privacy: 'الخصوصية' };
-const tabOf = (route) => (UNDER_ACCOUNT[route] ? 'account' : route);
+const tabOf = (route) => (UNDER_ACCOUNT[route] ? 'account' : String(route).startsWith('job/') ? 'jobs' : route);
 
 function AppBar({ title, route, doc }) {
   const sub = !!UNDER_ACCOUNT[route];
@@ -1186,6 +1209,62 @@ async function sendToExtension(profile) {
   }, location.origin);
 }
 
+/** True on a screen wide enough for the list and a job side by side. */
+function useWide(min = 1024) {
+  const q = `(min-width: ${min}px)`;
+  const [wide, setWide] = useState(() => matchMedia(q).matches);
+  useEffect(() => {
+    const m = matchMedia(q), on = () => setWide(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, [q]);
+  return wide;
+}
+
+const idFromHash = () => { const m = location.hash.match(/^#job\/([^/?#]+)/); return m ? decodeURIComponent(m[1]) : null; };
+
+/**
+ * One job, read in full inside قدّم: its text, why it fits, what it asks that the person has not
+ * said they have, and the two answers. The only way to read a description used to be the
+ * employer's page — a different site, a different language, a different layout every time.
+ */
+function JobDetail({ row, busy, onYes, onNo, onClose, manualApply }) {
+  if (!row) return null;
+  const { job, score, reasons = [], gaps = [], flags = [] } = row;
+  const paras = String(job.description || '').split(/\n+/).map((x) => x.trim()).filter(Boolean);
+  const real = flags.filter((f) => (f.code ?? f) !== 'no_salary');
+  return (
+    <article className="card job-detail">
+      {onClose && <button type="button" className="linkish job-back" onClick={onClose}>→ الوظائف</button>}
+      <div className="deck-meta">
+        <Score value={score} />
+        <Openings job={job} />
+        <span className="field-chip">{FIELD_AR[job.field ?? fieldOf(job.title, job.company)]}</span>
+      </div>
+      <h2 className="deck-title"><bdi>{job.title}</bdi></h2>
+      <p className="deck-where co-line"><CoMark name={job.company} /><span>{job.company} · {AR_CITY[job.city] || job.location}</span></p>
+      <p className="faint" style={{ margin: '8px 0 0' }}>
+        {[job.salary_published ? `الراتب ${job.salary_published}` : L.noSalary, arrangementAr(job.arrangement), ageOf(job.published_at)].filter(Boolean).join(' · ')}
+      </p>
+      {manualApply && <p className="deck-manual">تقديم يدوي — موقع الشركة يطلب حساباً. «يهمني» يفتحه لك.</p>}
+      {!!reasons.length && <><p className="detail-h">لماذا تناسبك</p><ul className="reasons">{reasons.map((x, i) => <li key={i}>{reasonAr(x)}</li>)}</ul></>}
+      {!!gaps.length && <><p className="detail-h">ما تطلبه ولم تذكره</p><p className="faint" style={{ margin: 0 }}>{gaps.map(gapAr).join(' · ')}</p></>}
+      {!!real.length && <Banner kind="warn">{real.map(flagAr).join(' · ')}</Banner>}
+      <p className="detail-h">الوصف</p>
+      {paras.length
+        ? <div className="job-text">{paras.map((t, i) => <p key={i} dir="auto">{t}</p>)}</div>
+        : <p className="faint">لم تنشر الشركة وصفاً — اقرأ الإعلان الأصلي.</p>}
+      <div className="deck-actions job-detail-actions">
+        <button className="btn deck-no" disabled={busy} onClick={onNo}>لا يهمني</button>
+        <button className="btn btn-go deck-yes" disabled={busy} onClick={onYes}>يهمني</button>
+      </div>
+      <p style={{ margin: '12px 0 0', fontSize: 14, textAlign: 'center' }}>
+        <a href={job.url} target="_blank" rel="noopener noreferrer">{L.openListing} ↗</a>
+      </p>
+    </article>
+  );
+}
+
 function Jobs({ user, profile, onProfile }) {
   const toast = useToast();
   const online = useOnline();
@@ -1249,6 +1328,15 @@ function Jobs({ user, profile, onProfile }) {
   const showAs = (v) => { setView(v); try { localStorage.setItem('qaddim:view', v); } catch { /* private window */ } };
   const [more, setMore] = useState(false);
   const [queued, setQueued] = useState(0);
+  // A job's own page is an address (#job/<id>), so the phone's back button closes it.
+  const [openId, setOpenId] = useState(idFromHash);
+  useEffect(() => {
+    const on = () => setOpenId(idFromHash());
+    addEventListener('hashchange', on);
+    return () => removeEventListener('hashchange', on);
+  }, []);
+  const wideScreen = useWide();
+  const [linked, setLinked] = useState(null);   // a job opened from a link, not in the list
   const ext = useExtension();
   // Something applies for this person when either their own browser has the extension or they
   // chose the server. The page used to ask only about the extension, so on a phone — where no
@@ -1286,20 +1374,21 @@ function Jobs({ user, profile, onProfile }) {
         const s = scoreJob(job, p);
         return { job, score: s.total, reasons: s.reasons, gaps: s.gaps, flags: s.flags };
       }).sort((a, b) => b.score - a.score);
+      const grouped = groupSame(hit);
       // Beyond the 300 that were read, experience cannot be told; they are counted, not shown.
       const unread = filters.exp === 'any' ? Math.max(0, found.list.length - read.rows.length) : 0;
-      return { rows: hit.slice(0, 60), fallback: false, count: hit.length + unread };
+      return { rows: grouped.slice(0, 60), fallback: false, count: grouped.length + unread };
     }
     if (!scored || !actedOn) return { rows: null, fallback: false, count: null };
     const live = scored.filter((x) => !actedOn.has(x.job.id));
     if (filtering) {
-      const hit = live.filter((x) => passes(x, filters));
+      const hit = groupSame(live.filter((x) => passes(x, filters)));
       return { rows: hit.slice(0, 60), fallback: false, count: hit.length };
     }
-    const above = live.filter((x) => x.score >= (profile.min_score ?? START_SCORE));
+    const above = groupSame(live.filter((x) => x.score >= (profile.min_score ?? START_SCORE)));
     return above.length
       ? { rows: above.slice(0, 40), fallback: false, count: above.length }
-      : { rows: live.slice(0, 10), fallback: true, count: null };
+      : { rows: groupSame(live).slice(0, 10), fallback: true, count: null };
   }, [scored, actedOn, profile.min_score, filtering, filters, wide, read, found, lens]);
 
   async function act(job, status, fresh, opened = false) {
@@ -1309,6 +1398,12 @@ function Jobs({ user, profile, onProfile }) {
     if (status === 'saved' && !opened && !readiness(me, { extension: !!ext || me.answers?._settings?.server === true }).canApply) { setNeedFor(job); return; }
     setBusyId(job.id);
     const row = { user_id: user.id, job_id: job.id, status };
+    // Passing on a grouped card passes on every copy of it, or the next one takes its place.
+    if (status === 'closed' && job._siblings?.length) {
+      const { error: sibErr } = await supabase.from('applications')
+        .upsert(job._siblings.map((id) => ({ user_id: user.id, job_id: id, status })), { onConflict: 'user_id,job_id' });
+      if (!sibErr) setActedOn((s) => { const n = new Set(s); job._siblings.forEach((id) => n.add(id)); return n; });
+    }
     // Only queue when something will actually drain the queue. Without the extension these
     // rows sit at "في الطابور" for ever while the bar counts them as pending work — and the
     // same is true of a job on a system the extension has no script for.
@@ -1345,11 +1440,36 @@ function Jobs({ user, profile, onProfile }) {
   }
 
   async function undoReject(job) {
-    const { error } = await supabase.from('applications').delete().eq('user_id', user.id).eq('job_id', job.id);
+    const ids = [job.id, ...(job._siblings ?? [])];
+    const { error } = await supabase.from('applications').delete().eq('user_id', user.id).in('job_id', ids);
     if (error) { toast.fail(errorAr(error), () => undoReject(job)); return; }
-    setActedOn((s) => { const n = new Set(s); n.delete(job.id); return n; });
+    setActedOn((s) => { const n = new Set(s); ids.forEach((id) => n.delete(id)); return n; });
     setUndo(null);
   }
+
+  const openJob = (row) => { location.hash = `job/${encodeURIComponent(row.job.id)}`; };
+  const closeJob = () => { if (history.length > 1 && idFromHash()) history.back(); else location.hash = 'jobs'; };
+  const listed = rows?.find((x) => x.job.id === openId || x.job._siblings?.includes(openId)) ?? null;
+  // Opened from a link, or no longer in the list: read it and score it on its own.
+  useEffect(() => {
+    if (!openId || listed || linked?.job.id === openId) return;
+    supabase.from('jobs').select(COLUMNS).eq('id', openId).maybeSingle().then(({ data }) => {
+      if (!data) return;
+      const s = scoreJob(data, normaliseProfile(profile));
+      setLinked({ job: data, score: s.total, reasons: s.reasons, gaps: s.gaps, flags: s.flags });
+    });
+  }, [openId, listed]);
+  const openRow = listed ?? (linked?.job.id === openId ? linked : null);
+  const yes = (job) => {
+    const own = manual(job);
+    // Applied to on the employer's own site: that page opens now, with the press.
+    if (own) window.open(job.url, '_blank', 'noopener');
+    act(job, 'saved', undefined, own);
+  };
+  const detail = (row, close) => row && (
+    <JobDetail row={row} busy={busyId === row.job.id} manualApply={manual(row.job)} onClose={close}
+      onYes={() => { yes(row.job); if (close) close(); }} onNo={() => { act(row.job, 'closed'); if (close) close(); }} />
+  );
 
   const bar = <JobFilters f={filters} set={setF} profile={profile} count={rows === null ? null : count}
     counts={fieldCounts} dropped={found?.dropped} />;
@@ -1371,8 +1491,18 @@ function Jobs({ user, profile, onProfile }) {
   const top = deck[0];
   const ready = r.done.every(Boolean);
 
+  // On a phone an open job is the whole page; on a wide screen it sits beside the list.
+  if (openId && !wideScreen) {
+    return openRow ? detail(openRow, closeJob) : <><Skeleton /><Skeleton /></>;
+  }
+
+  // A wide screen: the list (or the deck) on one side, the open job — or the first — on the other.
+  const split = (main, first) => (wideScreen
+    ? <div className="jobs-split"><div className="jobs-split-main">{main}</div><aside className="jobs-split-detail">{detail(openRow ?? first)}</aside></div>
+    : main);
+
   if (view === 'deck') {
-    return (
+    return split(
       <div className="deck">
         {bar}
         {!online && <Banner kind="bad">لا اتصال بالشبكة — ما تضغطه الآن لن يُحفظ.</Banner>}
@@ -1410,6 +1540,7 @@ function Jobs({ user, profile, onProfile }) {
           <article className="card deck-card" key={top.job.id}>
             <div className="deck-meta">
               <Score value={top.score} />
+              <Openings job={top.job} />
               <span className="faint">{deck.length > 1 ? `باقي ${deck.length - 1}` : 'الأخيرة'}</span>
             </div>
             <p className="deck-title">{top.job.title}</p>
@@ -1421,28 +1552,14 @@ function Jobs({ user, profile, onProfile }) {
               {ageOf(top.job.published_at) && <> · {ageOf(top.job.published_at)}</>}
             </p>
             {!!top.reasons?.length && <ul className="reasons">{top.reasons.slice(0, 3).map((x, i) => <li key={i}>{reasonAr(x)}</li>)}</ul>}
-            {more ? (
-              <>
-                {!!top.gaps?.length && <p className="faint" style={{ marginTop: 8 }}>فجوات: {top.gaps.slice(0, 3).map(gapAr).join(' · ')}</p>}
-                <p style={{ margin: '10px 0 0', fontSize: 14 }}><a href={top.job.url} target="_blank" rel="noopener noreferrer">{L.openListing} ↗</a></p>
-              </>
-            ) : (
-              <button type="button" className="notes-add" onClick={() => setMore(true)}>تفاصيل</button>
-            )}
+            {!wideScreen && <button type="button" className="notes-add" onClick={() => openJob(top)}>الوصف كاملاً</button>}
           </article>
         )}
 
         {top && (
           <div className="deck-actions">
             <button className="btn deck-no" disabled={busyId === top.job.id} onClick={() => { setMore(false); act(top.job, 'closed'); }}>لا يهمني</button>
-            <button className="btn btn-go deck-yes" disabled={busyId === top.job.id} onClick={() => {
-              setMore(false);
-              // Applied to on the employer's own site: that page opens now, with the press — the
-              // profile does not need to be complete for the person to apply there themselves.
-              const own = manual(top.job);
-              if (own) window.open(top.job.url, '_blank', 'noopener');
-              act(top.job, 'saved', undefined, own);
-            }}>يهمني</button>
+            <button className="btn btn-go deck-yes" disabled={busyId === top.job.id} onClick={() => { setMore(false); yes(top.job); }}>يهمني</button>
           </div>
         )}
 
@@ -1459,11 +1576,11 @@ function Jobs({ user, profile, onProfile }) {
             القائمة كاملة
           </button>
         </p>
-      </div>
+      </div>, top
     );
   }
 
-  return (
+  return split(
     <>
       {bar}
       {!online && <Banner kind="bad">لا اتصال بالشبكة — ما تضغطه الآن لن يُحفظ.</Banner>}
@@ -1535,55 +1652,41 @@ function Jobs({ user, profile, onProfile }) {
 
       {sheetFor && <div id="apply-sheet" style={{ scrollMarginTop: 72 }}><ApplySheet profile={profile} job={sheetFor} onClose={() => setSheetFor(null)} /></div>}
 
-      {rows.map(({ job, score, reasons, gaps, flags }) => (
-        <article className="card" key={job.id}>
-          <div style={{ marginBottom: 10 }}>
+      {/* Each card is what decides a click: the title, who and where, how old, how well it fits.
+          Why it fits, what it asks for and the text are one tap away, on the job's own page —
+          sixty full cards ran to 34,000 pixels on a phone. */}
+      {rows.map((row) => {
+        const { job, score, reasons } = row;
+        const isOpen = wideScreen && (openRow ?? rows[0])?.job.id === job.id;
+        return (
+        <article className={'card job-row' + (isOpen ? ' is-open' : '')} key={job.id}>
+          <div className="job-row-meta">
             <Score value={score} />
-            <span className="faint" style={{ marginInlineStart: 10 }}>{arrangementAr(job.arrangement)}</span>
+            <Openings job={job} />
             <span className="field-chip">{FIELD_AR[job.field ?? fieldOf(job.title, job.company)]}</span>
           </div>
-          <p style={{ margin: 0, fontSize: 20, fontWeight: 800, color: '#fff', lineHeight: 1.25 }}>{job.title}</p>
+          <a className="job-row-title" href={`#job/${encodeURIComponent(job.id)}`}><bdi>{job.title}</bdi></a>
           {/* The raw location is whatever the board typed — "Riyadh Saudi Arabia, Dubai United
               Arab Emirates". The normalised city is the one the reader asked for. */}
           <p className="muted co-line" style={{ margin: '8px 0 0' }}>
             <CoMark name={job.company} /><span>{job.company} · {AR_CITY[job.city] || job.location}</span>
           </p>
-          <p className="faint" style={{ margin: '8px 0 0' }}>
-            {job.salary_published ? `الراتب ${job.salary_published}` : L.noSalary}
-            {/* A board rarely deletes anything, so an advert can sit there for months. How
-                old it is changes whether it is worth an application. */}
-            {ageOf(job.published_at) && <> · {ageOf(job.published_at)}</>}
+          <p className="faint" style={{ margin: '6px 0 0', fontSize: 13.5 }}>
+            {[arrangementAr(job.arrangement), ageOf(job.published_at), manual(job) || (profile.auto_apply && !autoApplyable(job.url)) ? 'تقديم يدوي' : null].filter(Boolean).join(' · ')}
           </p>
-          {!!reasons?.length && <ul className="reasons">{reasons.map((r, i) => <li key={i}>{reasonAr(r)}</li>)}</ul>}
-          {!!gaps?.length && (
-            // Three is a nudge; seven reads as a verdict on the reader.
-            <p className="faint" style={{ marginTop: 8 }}>
-              فجوات: {gaps.slice(0, 3).map(gapAr).join(' · ')}
-              {gaps.length > 3 && ` +${gaps.length - 3}`}
-            </p>
-          )}
-          {/* The salary line above already says it; a warning band repeating it is noise. */}
-          {(() => {
-            const real = (flags || []).filter((f) => (f.code ?? f) !== 'no_salary');
-            return real.length ? <Banner kind="warn">{real.map(flagAr).join(' · ')}</Banner> : null;
-          })()}
-          <p style={{ margin: '12px 0 0', fontSize: 14 }}>
-            <a href={job.url} target="_blank" rel="noopener noreferrer">{L.openListing} ↗</a>
-            {profile.auto_apply && !autoApplyable(job.url) && (
-              <span className="faint"> · التقديم عليها يدوي: نظامها يطلب حساباً عند الشركة</span>
-            )}
-          </p>
+          {!!reasons?.length && <p className="job-row-why">{reasonAr(reasons[0])}</p>}
           {/* Passing on a job is not deleting anything — it used to be painted in the same red
               as "delete my account", which made the quieter of the two choices the louder one. */}
           <div className="card-actions">
-            <button className="btn btn-go" disabled={busyId === job.id} onClick={() => act(job, 'saved')}>
+            <button className="btn btn-go" disabled={busyId === job.id} onClick={() => yes(job)}>
               {profile.auto_apply && (ext || server) && autoApplyable(job.url) ? 'يهمني — قدّم لي' : L.approve}
             </button>
             <button className="btn" disabled={busyId === job.id} onClick={() => act(job, 'closed')}>{L.reject}</button>
           </div>
         </article>
-      ))}
-    </>
+        );
+      })}
+    </>, rows[0]
   );
 }
 

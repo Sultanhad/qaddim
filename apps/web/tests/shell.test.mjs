@@ -68,7 +68,7 @@ try {
   await page.locator('.filters-search input').fill('محاسب');
   await page.waitForFunction(() => /وظيف|وظائف/.test(document.querySelector('.filters-count')?.textContent || ''), null, { timeout: 20000 });
   await page.waitForTimeout(600);
-  const acc = (await page.locator('article.card p[style*="font-size: 20"]').allTextContents()).map((t) => t.trim());
+  const acc = (await page.locator('article.card .job-row-title').allTextContents()).map((t) => t.trim());
   check('«محاسب» يجد المحاسبين فقط', acc.length > 0 && acc.every((t) => /account/i.test(t) && !/key accounts/i.test(t)),
     `${await countText()} · ${acc.slice(0, 4).join(' | ')}`);
   await page.screenshot({ path: `${shots}/shell-search.png` });
@@ -85,6 +85,42 @@ try {
   check('مجال «الصحة» يعرض وظائف الصحة وحدها', chips.length > 0 && chips.every((c) => c === 'الصحة والصيدلة'), `${await countText()} · ${chips.slice(0, 3).join(' | ')}`);
   await page.screenshot({ path: `${shots}/shell-field.png` });
   await page.locator('.filters-count .linkish').click();
+  await page.waitForTimeout(500);
+
+  // الوظيفة المكررة بطاقة واحدة: Napco تنشر «Machine Operator» في الدمام مرات كثيرة
+  await page.locator('select[aria-label="المدينة"]').selectOption('dammam');
+  await page.locator('.filters-search input').fill('machine operator');
+  await page.waitForFunction(() => /وظيف|وظائف/.test(document.querySelector('.filters-count')?.textContent || ''), null, { timeout: 20000 });
+  await page.waitForTimeout(800);
+  const same = await page.locator('article.card').filter({ hasText: /^.*MACHINE OPERATOR/i }).count();
+  const op = await page.locator('article.card .openings').first().textContent().catch(() => '');
+  check('الوظيفة المكررة بطاقة واحدة بعدد شواغرها', same >= 1 && /شاغر|شواغر/.test(op || ''),
+    `${same} بطاقة · ${op || 'بلا عدد'} · ${await countText()}`);
+  await page.locator('.filters-count .linkish').click();
+  await page.waitForTimeout(600);
+
+  // صفحة الوظيفة نفسها: الوصف كاملاً داخل قدّم، والرجوع بزر الجوال
+  await page.locator('article.card .job-row-title').first().click();
+  await page.waitForSelector('.job-detail', { timeout: 15000 });
+  await page.waitForTimeout(400);
+  check('العنوان يفتح صفحة الوظيفة بوصفها', /#job\//.test(page.url()) && (await page.locator('.job-detail .job-text p, .job-detail .faint').count()) > 0
+    && (await page.locator('.job-detail .deck-yes').count()) === 1);
+  await page.screenshot({ path: `${shots}/shell-detail.png` });
+  await page.goBack();
+  await page.waitForSelector('.filters', { timeout: 10000 });
+  check('رجوع الجوال يعيد القائمة', !/#job\//.test(page.url()) && (await page.locator('.job-detail').count()) === 0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.waitForTimeout(800);
+  // Seen, not merely present: the panel's top must be on screen, beside the top of the list.
+  const side = await page.evaluate(() => {
+    const a = document.querySelector('.jobs-split-detail .job-detail')?.getBoundingClientRect();
+    const m = document.querySelector('.jobs-split-main')?.getBoundingClientRect();
+    return a && m ? { gap: Math.abs(a.top - m.top), onScreen: a.top < innerHeight && a.bottom > 0, beside: a.right <= m.left + 1 } : null;
+  });
+  check('على الشاشة العريضة: الوظيفة بجانب القائمة وفي أعلاها', side && side.onScreen && side.beside && side.gap < 40, JSON.stringify(side));
+  await page.screenshot({ path: `${shots}/shell-split.png` });
+  const h = await page.evaluate(() => document.documentElement.scrollHeight);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(500);
 
   // عرض «وظيفة وحدة بزرّين» — الافتراضي لأغلب الناس
