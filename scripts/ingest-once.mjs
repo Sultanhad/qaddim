@@ -117,12 +117,23 @@ const off = new Set(sourceRows.filter((r) => r.enabled === false).map(keyOf));
 // runner were what Workday began refusing (429 on 27 of 28 from 1 Dec 2026); measured from a
 // laptop, its limit is across tenants and by volume. A board not read this pass is simply not
 // heard from: nothing of it is closed, and its jobs keep the last_seen of the pass that read it.
+//
+// And when Workday refuses outright, it is not asked again for a day. From 1 Dec 2026 it refused
+// the runners on the first request, whatever the pace: that is a no, and the answer to a no is
+// to stop asking — not to ask from somewhere else. Once a day one quarter is tried, to see if
+// it has changed its mind.
 const workdayBoards = BOARDS.filter((b) => b.system === 'workday');
+const REFUSED = 'workday:refused', REFUSED_PAUSE_MS = 24 * 3600e3;
+const refusedAt = await db.from('ops_heartbeat').select('at').eq('name', REFUSED).maybeSingle()
+  .then(({ data }) => (data ? new Date(data.at).getTime() : 0));
+const workdayPaused = Date.now() - refusedAt < REFUSED_PAUSE_MS;
 const slot = Math.floor(Date.now() / (15 * 60e3)) % 4;
-const workdayNow = new Set(env.QADDIM_WORKDAY === 'all' ? workdayBoards.map(keyOf)
+const workdayNow = new Set(workdayPaused ? [] : env.QADDIM_WORKDAY === 'all' ? workdayBoards.map(keyOf)
   : workdayBoards.filter((_, i) => i % 4 === slot).map(keyOf));
 const boards = BOARDS.filter((b) => !off.has(keyOf(b)) && (b.system !== 'workday' || workdayNow.has(keyOf(b))));
-console.log(`  Workday this pass: ${workdayNow.size} of ${workdayBoards.length} (quarter ${slot + 1} of 4)`);
+console.log(workdayPaused
+  ? `  Workday refused ${Math.round((Date.now() - refusedAt) / 3600e3)}h ago — not asked again until a day has passed`
+  : `  Workday this pass: ${workdayNow.size} of ${workdayBoards.length} (quarter ${slot + 1} of 4)`);
 if (off.size) console.log(`  ${off.size} board(s) switched off in job_sources`);
 
 // Postings read one page each (SmartRecruiters, Oracle) are not read again once their text is
@@ -143,6 +154,12 @@ console.log(`reading ${boards.length} boards…`);
 const passStarted = new Date().toISOString();
 const { jobs, errors, partial, runs } = await fetchAll(boards, { pauseMs: 150, known: described, stored });
 for (const e of errors) console.warn('  ! ' + e.source + ': ' + e.error);
+// A refusal starts the day's pause; a quarter read without one ends it.
+if (workdayNow.size) {
+  const refused = errors.some((e) => e.source.startsWith('workday:') && /HTTP 429/.test(e.error));
+  if (refused) await db.from('ops_heartbeat').upsert({ name: REFUSED, at: new Date().toISOString(), detail: { tenants: workdayNow.size } }, { onConflict: 'name' });
+  else if (refusedAt) await db.from('ops_heartbeat').delete().eq('name', REFUSED);
+}
 for (const p of partial) console.warn('  ~ ' + p.source + ': ' + p.why);
 console.log(`  ${jobs.length} postings`);
 // Not one board answered: that is this machine's network, not fifty-six employers closing at
@@ -160,8 +177,12 @@ const rowOf = (j) => ({
 const rows = jobs.map(rowOf);
 // Two writes, because a posting whose text was not read again this pass must not have the
 // text it already has written over with nothing: for those, the column is simply not sent.
-const fresh = jobs.filter((j) => !j.keep_description).map(rowOf);
-const kept = jobs.filter((j) => j.keep_description).map((j) => { const { description, ...rest } = rowOf(j); return rest; });
+// A posting published over a year ago is expired further down — and was written open here first,
+// every pass: the same 508 opened and closed again four times an hour. It is not written at all.
+const yearAgo = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
+const current = jobs.filter((j) => !j.published_at || j.published_at >= yearAgo);
+const fresh = current.filter((j) => !j.keep_description).map(rowOf);
+const kept = current.filter((j) => j.keep_description).map((j) => { const { description, ...rest } = rowOf(j); return rest; });
 // In slices of 200, each tried twice. One write of 3,800 rows ran past the database's statement
 // timeout on 9 Dec and the whole pass failed; a slice that fails now costs only its own rows,
 // which are written again next pass. Only if nothing at all was written does the pass stop.
@@ -240,7 +261,7 @@ const staleBefore = new Date(Date.now() - STALE_DAYS * 864e5).toISOString();
 // A board that did not answer this pass has not said its jobs are gone — Workday refused
 // GitHub's runners for days in Dec 2026, and its jobs would have expired for our silence,
 // not theirs. Those get twice as long before they are let go.
-const unreachable = new Set(errors.map((e) => e.source));
+const unreachable = new Set([...errors.map((e) => e.source), ...(workdayPaused ? workdayBoards.map(keyOf) : [])]);
 const longBefore = Date.now() - STALE_IF_UNREACHABLE_DAYS * 864e5;
 const stale = (await everyRow(() => db.from('jobs').select('id, source, last_seen').eq('is_open', true).lt('last_seen', staleBefore)))
   .filter((j) => !unreachable.has(j.source) || new Date(j.last_seen).getTime() < longBefore);
