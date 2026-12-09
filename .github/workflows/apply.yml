@@ -39,7 +39,15 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      # The apt mirror behind --with-deps fails now and then ("exit code 100"); one bad minute
+      # used to cost the whole run. Try three times before giving up.
+      - name: install the browser
+        run: |
+          for i in 1 2 3; do
+            npx playwright install --with-deps chromium && exit 0
+            echo "install failed (try $i) — waiting before the next"; sleep $((i * 20))
+          done
+          exit 1
       - name: apply for whoever is waiting
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}

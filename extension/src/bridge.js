@@ -13,7 +13,14 @@ const announce = () => window.postMessage(
 
 window.addEventListener('message', (e) => {
   if (e.source !== window) return;
+  // Left behind by an extension that was reloaded since: the new copy answers now. Staying
+  // quiet keeps this one from announcing a version that is no longer running.
+  if (!chrome.runtime?.id) return;
   if (e.data?.type === 'qaddim:extension-hello') { announce(); return; }
+  // The site found this copy older than the one it was built with: reload from disk. An unpacked
+  // extension never updates itself, and 1.6.0 went on sending for weeks after 1.8.3 was in its
+  // folder, because nothing asked Chrome to read the folder again.
+  if (e.data?.type === 'qaddim:update') { chrome.runtime.sendMessage({ type: 'qaddim:update' }); return; }
   if (e.data?.type === 'qaddim:sync') {
     chrome.runtime.sendMessage({ type: 'qaddim:sync', session: e.data.session, profile: e.data.profile });
   }

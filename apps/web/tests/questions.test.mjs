@@ -101,6 +101,32 @@ check('والطلب الأول عاد للطابور', await statusOf(one) === '
 check('ومحاولاته صُفّرت', (await apps()).every((a) => a.auto_attempts === 0));
 check('لا أخطاء في الصفحة', errors.length === 0, errors.join(' | '));
 
+// ── already answered ───────────────────────────────────────────────────────
+// A form that stops on a question its owner answered earlier — for another employer, in the
+// same words — has nothing left to ask. Saving answers used to release only the applications
+// that sitting finished, so such a one sat stopped with nothing on screen. Opening «طلباتي»
+// sends it back, once; a form stopped for some other reason stays where it is.
+{
+  const [three, four] = jobs.filter((j) => j.id !== one.id && j.id !== two.id);
+  await seed(three, [GCC, { q: 'Upload a portfolio', kind: 'file', manual: true, why: 'يُرفع بنفسك' }]);
+  await admin('/rest/v1/applications', { method: 'POST', body: JSON.stringify({
+    user_id: me.id, job_id: four.id, status: 'saved', auto_status: 'needs_you', auto_attempts: 3,
+    auto_reason: 'الصفحة رفضت الإرسال', auto_report: { filled: [], missing: [], errors: ['Something went wrong'] } }) });
+  await page.reload({ waitUntil: 'networkidle' });
+  for (let i = 0; i < 20 && await statusOf(three) !== 'queued'; i++) await page.waitForTimeout(500);
+  check('ما أُجيبت أسئلته من قبل يعود للطابور وحده', await statusOf(three) === 'queued', await statusOf(three));
+  await page.waitForSelector('.toast', { timeout: 5000 }).catch(() => {});
+  check('ويُقال ذلك', (await page.locator('.toast').allTextContents()).some((t) => t.includes('عاد طلب للطابور')));
+  check('وما توقف لسبب غير الأسئلة يبقى', await statusOf(four) === 'needs_you', await statusOf(four));
+  // Stopped again on the same answered question: once is enough — it does not go round forever.
+  await admin(`/rest/v1/applications?user_id=eq.${me.id}&job_id=eq.${three.id}`, { method: 'PATCH', body: JSON.stringify({
+    auto_status: 'needs_you', auto_at: new Date().toISOString() }) });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(3000);
+  check('وإن توقف ثانية على السؤال نفسه لا يُعاد مرة أخرى', await statusOf(three) === 'needs_you', await statusOf(three));
+  await admin(`/rest/v1/applications?user_id=eq.${me.id}&job_id=in.(${three.id},${four.id})`, { method: 'DELETE' });
+}
+
 // ── with estimates asked for ───────────────────────────────────────────────
 // The person switched on «وأجب عني ما لا جواب له». A question an estimate may answer is no
 // longer theirs to see; a declaration still is; and what was answered in their name is kept

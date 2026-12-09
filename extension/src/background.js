@@ -495,11 +495,27 @@ async function run() {
 const clearStale = () => chrome.storage.local.set({ running: false, running_since: 0 });
 chrome.runtime.onStartup.addListener(clearStale);
 chrome.runtime.onInstalled.addListener(clearStale);
+// Chrome does not put content scripts back into tabs that were already open when an extension
+// is installed or reloaded: the site's tab keeps the old bridge, which can no longer reach this
+// worker, and the site goes on seeing the old version. Give each open site tab the new one.
+chrome.runtime.onInstalled.addListener(async () => {
+  const site = chrome.runtime.getManifest().content_scripts.find((c) => c.js.includes('src/bridge.js'));
+  const tabs = await chrome.tabs.query({ url: site.matches }).catch(() => []);
+  for (const t of tabs) chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['src/bridge.js'] }).catch(() => {});
+});
 
 chrome.alarms.create('qaddim:poll', { periodInMinutes: POLL_MINUTES });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'qaddim:poll') run(); });
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  // Reload from disk, so a newer copy in the extension's folder takes over — but never in the
+  // middle of a form: a reload then would lose a press that is half made.
+  if (msg?.type === 'qaddim:update') {
+    if (inFlight.size) { reply({ ok: false, why: 'busy' }); return; }
+    reply({ ok: true });
+    setTimeout(() => chrome.runtime.reload(), 200);
+    return;
+  }
   if (msg?.type === 'qaddim:pressing') {
     // A form is about to be sent. It is written down first — in the database, not in memory —
     // and only then allowed: if this record cannot be made, the press is not made either.

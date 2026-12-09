@@ -196,6 +196,42 @@ try {
   await page.screenshot({ path: `${shots}/shell-account-desk.png` });
   await page.setViewportSize({ width: 390, height: 844 });
 
+  // ٥) An old copy of the extension in Chrome. Chrome never re-reads an unpacked extension's
+  // folder by itself: 1.6.0 went on sending for weeks with 1.8.3 on disk. The site asks the old
+  // copy to reload itself once, and says so on the page until a current one answers.
+  {
+    const latest = JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../../../extension/manifest.json', import.meta.url), 'utf8')).version;
+    const old = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await old.addInitScript(() => {
+      window.__updates = 0;
+      addEventListener('message', (e) => {
+        if (e.source !== window) return;
+        if (e.data?.type === 'qaddim:extension-hello') postMessage({ type: 'qaddim:extension-ready', version: '1.6.0' }, location.origin);
+        if (e.data?.type === 'qaddim:update') window.__updates++;
+      });
+    });
+    await old.goto(base, { waitUntil: 'domcontentloaded' });
+    await old.evaluate(([k, v]) => { localStorage.setItem(k, v); localStorage.setItem('qaddim:view', 'list'); },
+      [`sb-${ref}-auth-token`, JSON.stringify({ ...sess, expires_at: Math.floor(Date.now() / 1000) + sess.expires_in })]);
+    await old.goto(base + '/#applications', { waitUntil: 'networkidle' });
+    await old.reload({ waitUntil: 'networkidle' });
+    const notice = old.locator('.banner', { hasText: 'إضافة قدّم في Chrome قديمة' });
+    await notice.first().waitFor({ timeout: 15000 }).catch(() => {});
+    check('نسخة قديمة من الإضافة: «طلباتي» تقول ذلك', await notice.count() === 1 && (await notice.textContent()).includes('1.6.0'));
+    check('وتطلب منها أن تحدّث نفسها مرة واحدة', await old.evaluate(() => window.__updates) === 1);
+    await old.goto(base + '/#jobs', { waitUntil: 'networkidle' });
+    await notice.first().waitFor({ timeout: 15000 }).catch(() => {});
+    check('وصفحة الوظائف كذلك', await notice.count() === 1);
+    check('ولا تكرر الطلب في الجلسة نفسها', await old.evaluate(() => window.__updates) === 1);
+    // The reloaded copy answers; the old bridge left in the tab answers too, and loses.
+    await old.evaluate((v) => postMessage({ type: 'qaddim:extension-ready', version: v }, location.origin), latest);
+    await old.waitForTimeout(300);
+    await old.evaluate(() => postMessage({ type: 'qaddim:extension-ready', version: '1.6.0' }, location.origin));
+    await old.waitForTimeout(300);
+    check(`وحين تجيب ${latest} يختفي التنبيه ولا يعود`, await notice.count() === 0);
+    await old.close();
+  }
+
   // Six rows now stand above it: bring it to the middle of the screen, past the bottom bar, and
   // close the messages from the steps before — as a person would before pressing it.
   for (const x of await page.locator('.toast-x').all()) await x.click().catch(() => {});

@@ -10,6 +10,7 @@ import { mayGuess, sameWords } from '@engine/answering.js';
 import { stateOf, awaitingProof, sentOf, isPaused, STATE_AR } from '@engine/applications.js';
 import { APPLY_FIELDS, readiness, RUNGS } from './profile-fields.js';
 import { forExtension } from './extension-profile.js';
+import extManifest from '../../../extension/manifest.json';
 import { reasonAr, flagAr, gapAr, arrangementAr } from './explain.js';
 import { useToast, errorAr, useOnline } from './toast.jsx';
 import ApplySheet from './ApplySheet.jsx';
@@ -1187,10 +1188,44 @@ function DangerZone({ user, profile }) {
 
 // ───────────────────────────────────────────────────────────────── jobs ──
 /** The extension announces itself on load; without it we simply never show its button. */
+/** The extension this site was built with, and whether a copy is older than it. */
+const EXT_LATEST = extManifest.version;
+function extOlder(v, than = EXT_LATEST) {
+  const a = String(v || '0').split('.').map(Number), b = String(than).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+  return false;
+}
+
+/** Says so when Chrome is running an older copy of the extension than this site expects. */
+function ExtOld({ version }) {
+  if (!version || !extOlder(version)) return null;
+  return (
+    <Banner kind="warn">
+      إضافة قدّم في Chrome قديمة ({version}، والحالية {EXT_LATEST}) — الطلبات ترسلها النسخة القديمة.
+      حدّثها مرة واحدة: افتح <b dir="ltr">chrome://extensions</b> واضغط زر إعادة التحميل ↻ على «قدّم»، ثم حدّث هذه الصفحة.
+    </Banner>
+  );
+}
+
 function useExtension() {
   const [version, setVersion] = useState(null);
+  // An older copy is asked once a session to reload itself from its folder (1.8.4 and later
+  // can); one that cannot is named on the page with the one click that updates it.
   useEffect(() => {
-    const on = (e) => { if (e.source === window && e.data?.type === 'qaddim:extension-ready') setVersion(e.data.version); };
+    if (!version || !extOlder(version)) return;
+    try { if (sessionStorage.getItem('qaddim:ext-asked') === version) return; sessionStorage.setItem('qaddim:ext-asked', version); } catch { /* private window */ }
+    postMessage({ type: 'qaddim:update' }, location.origin);
+    const t = setTimeout(() => postMessage({ type: 'qaddim:extension-hello' }, location.origin), 2500);
+    return () => clearTimeout(t);
+  }, [version]);
+  useEffect(() => {
+    // The highest version heard wins: after a reload, the tab can hold the old bridge as well as
+    // the new one, and the old one's answer must not put the "update" notice back.
+    const on = (e) => {
+      if (e.source !== window || e.data?.type !== 'qaddim:extension-ready') return;
+      const v = e.data.version;
+      setVersion((had) => (!had || extOlder(had, v) ? v : had));
+    };
     addEventListener('message', on);
     // The extension announces itself at document_idle, which is usually before this effect
     // runs — so asking is what actually finds it. A couple of retries cover a slow start.
@@ -1490,8 +1525,13 @@ function Jobs({ user, profile, onProfile }) {
       onYes={() => { yes(row.job); if (close) close(); }} onNo={() => { act(row.job, 'closed'); if (close) close(); }} />
   );
 
-  const bar = <JobFilters f={filters} set={setF} profile={profile} count={rows === null ? null : count}
-    counts={fieldCounts} dropped={found?.dropped} />;
+  const bar = (
+    <>
+      <JobFilters f={filters} set={setF} profile={profile} count={rows === null ? null : count}
+        counts={fieldCounts} dropped={found?.dropped} />
+      <ExtOld version={ext} />
+    </>
+  );
   if (rows === null) return <>{bar}<Skeleton /><Skeleton /></>;
 
   // What stands between them and an application, by name. «أكمل ملفك» said there was something
@@ -1749,6 +1789,18 @@ function whose(row, profile) {
   }
   return out;
 }
+/**
+ * A stopped application with nothing left to wait for: it stopped on questions, and every one
+ * of them the person can answer now has an answer (and none is still waiting for an estimate).
+ * What only the employer's page can do does not hold it back, as when answers are saved.
+ */
+function nothingLeft(row, profile) {
+  if (awaitingProof(row) || row.job?.is_open === false) return false;
+  if (!stoppedOn(row).some((m) => !m.manual)) return false;
+  const split = whose(row, profile);
+  return !split.mine.length && !split.soon;
+}
+
 // The extension's reason when there is simply nothing in the profile — true of most questions
 // here, so repeating it under each one says nothing. Any other reason is worth showing.
 const NO_ANSWER = 'لا إجابة عندك لهذا السؤال';
@@ -1839,8 +1891,8 @@ function Questions({ rows, profile, onProfile, onDone }) {
     // extension could not do that time — a list that would not open, a CV not yet loaded —
     // and the next attempt is how anyone finds out which half.
     const now = new Set(written.map((x) => x.k));
-    const ready = waiting.filter((row) => {
-      if (awaitingProof(row)) return false;
+    const ready = rows.filter((row) => {
+      if (awaitingProof(row) || !stoppedOn(row).some((m) => !m.manual)) return false;
       const split = whose(row, profile);
       return !split.soon && split.mine.every((m) => now.has(m.scope === 'job' ? `${sameWords(m.q)}@${row.job?.id}` : sameWords(m.q)));
     });
@@ -2104,6 +2156,7 @@ function Notes({ row, onSave }) {
 
 function Applications({ user, profile, onProfile }) {
   const toast = useToast();
+  const ext = useExtension();
   const [rows, setRows] = useState(null);
   const [stats, setStats] = useState(null);
   const [filter, setFilter] = useState('all');
@@ -2114,6 +2167,27 @@ function Applications({ user, profile, onProfile }) {
   const showAs = (v) => { setView(v); try { localStorage.setItem('qaddim:apps-view', v); } catch { /* private window */ } };
 
   useEffect(() => { load(); }, [user.id]);
+  // Saving answers used to release only the applications whose questions that sitting finished.
+  // One answered earlier — or by the same words another employer asked — sat stopped with
+  // nothing on screen to do. Each goes back once from here; if the same form stops again, it
+  // stays where its owner can see it rather than going round forever.
+  useEffect(() => {
+    if (!rows) return;
+    let freed = {};
+    try { freed = JSON.parse(localStorage.getItem('qaddim:freed') || '{}'); } catch { /* private window */ }
+    const ready = rows.filter((r) => r.auto_status === 'needs_you' && !freed[r.id] && nothingLeft(r, profile));
+    if (!ready.length) return;
+    for (const r of ready) freed[r.id] = r.auto_at || true;
+    try { localStorage.setItem('qaddim:freed', JSON.stringify(freed)); } catch { /* private window */ }
+    Promise.all(ready.map((r) => supabase.rpc('retry_application', { app_id: r.id }))).then((res) => {
+      const ok = res.filter((x) => !x.error).length;
+      const said = ok === 1 ? 'عاد طلب للطابور — أسئلته كلها مُجابة'
+        : ok === 2 ? 'عاد طلبان للطابور — أسئلتهما كلها مُجابة'
+          : ok <= 10 ? `عادت ${ok} طلبات للطابور — أسئلتها كلها مُجابة`
+            : `عاد ${ok} طلباً للطابور — أسئلتها كلها مُجابة`;
+      if (ok) { toast.ok(said); load(); }
+    });
+  }, [rows, profile.answers]);
   async function load() {
     supabase.rpc('my_apply_stats').then(({ data }) => setStats(data?.[0] ?? null));
     const { data } = await supabase
@@ -2211,6 +2285,7 @@ function Applications({ user, profile, onProfile }) {
     });
     return (
       <>
+        <ExtOld version={ext} />
         {waitingOnMe.length > 0 && (
           <div className="waiting-on-me">
             <p className="section" style={{ color: 'var(--warn)' }}>واقفة تنتظرك · {waitingOnMe.length}</p>
@@ -2353,6 +2428,7 @@ function Applications({ user, profile, onProfile }) {
       <p className="deck-foot" style={{ marginTop: 0 }}>
         <button type="button" className="linkish" onClick={() => showAs('simple')}>أُرسل أو لا فقط ←</button>
       </p>
+      <ExtOld version={ext} />
       <RunBar stats={stats} paused={paused} onPause={setPaused} />
       {!!urgent.length && (
         <>
