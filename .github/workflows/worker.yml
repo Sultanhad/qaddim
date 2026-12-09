@@ -52,3 +52,13 @@ jobs:
           # above is only the fallback.
           QADDIM_EVERY_MIN: '15'
         run: node scripts/ingest-once.mjs
+
+      # The morning email (scripts/send-digests.mjs): only for people who turned it on, once a
+      # day, after 08:00 in Riyadh. Without the two Resend settings it says so and sends nothing.
+      - name: morning email
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM: ${{ secrets.RESEND_FROM }}
+        run: node scripts/send-digests.mjs

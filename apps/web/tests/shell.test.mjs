@@ -175,6 +175,16 @@ try {
   }
   const searchHasDelete = await (async () => { await page.goto(base + '/#settings', { waitUntil: 'networkidle' }); await page.waitForTimeout(500); return (await page.locator('.app-wrap').textContent()).includes('احذف حسابي'); })();
   check('الضبط ثلاث صفحات، وحذف الحساب ليس في صفحة البحث', pages.settings && pages.auto && pages.data && !searchHasDelete, JSON.stringify({ ...pages, searchHasDelete }));
+  // الملخص اليومي: مطفأ حتى يُطلب، ويُحفظ حين يُطلب
+  await page.goto(base + '/#settings', { waitUntil: 'networkidle' });
+  const digest = page.locator('label', { hasText: 'كل صباح ملخصاً' }).locator('input');
+  await digest.waitFor({ timeout: 10000 });
+  const wasOff = !(await digest.isChecked());
+  await digest.check();
+  await page.locator('.formbar .btn-go').click();
+  await page.waitForTimeout(1500);
+  const saved = (await admin(`/rest/v1/profiles?id=eq.${me.id}&select=answers`).then((r) => r.json()))[0]?.answers?._settings?.digest;
+  check('الملخص اليومي مطفأ حتى يُطلب، ويُحفظ حين يُطلب', wasOff && saved === true, `was off: ${wasOff} · saved: ${saved}`);
   await page.goto(base + '/#account', { waitUntil: 'networkidle' });
   await page.waitForSelector('.account');
 

@@ -890,6 +890,7 @@ function Settings({ user, profile, onDone, part = 'search' }) {
     min_score: profile.min_score ?? 70,
     // Not a column: kept with the answers it governs (profiles.answers._settings).
     guess: profile.answers?._settings?.guess === true,
+    digest: profile.answers?._settings?.digest === true,
     server: profile.answers?._settings?.server === true
   });
   const [busy, setBusy] = useState(false);
@@ -900,7 +901,7 @@ function Settings({ user, profile, onDone, part = 'search' }) {
   const listOf = (s) => String(s).split(/[,،\n]/).map((x) => x.trim()).filter(Boolean);
 
   const patch = useMemo(() => {
-    const { guess, server, fields, ...columns } = form;
+    const { guess, server, digest, fields, ...columns } = form;
     const was = profile.answers?._settings ?? {};
     const fieldsMoved = JSON.stringify(fields) !== JSON.stringify(fieldsOf(profile));
     return {
@@ -911,8 +912,8 @@ function Settings({ user, profile, onDone, part = 'search' }) {
       min_score: Number(form.min_score) || 0,
       // The answers column is only written when this switch moved: the worker writes its
       // estimates there too, and a save that changed nothing must not write over them.
-      ...(guess !== (was.guess === true) || server !== (was.server === true) || fieldsMoved
-        ? { answers: { ...(profile.answers ?? {}), _settings: { ...was, guess, server }, _fields: fields } }
+      ...(guess !== (was.guess === true) || server !== (was.server === true) || digest !== (was.digest === true) || fieldsMoved
+        ? { answers: { ...(profile.answers ?? {}), _settings: { ...was, guess, server, digest }, _fields: fields } }
         : {})
     };
   }, [form, profile.answers]);
@@ -1005,6 +1006,15 @@ function Settings({ user, profile, onDone, part = 'search' }) {
         <div className="field">
           <label htmlFor="exc">شركات لا تريد رؤيتها</label>
           <input id="exc" type="text" value={form.exclude_companies} onChange={(e) => set('exclude_companies', e.target.value)} />
+        </div>
+
+        <div className="field">
+          {/* The one reason to come back without having to remember to. Off until they ask. */}
+          <label>
+            <input type="checkbox" checked={form.digest} onChange={(e) => set('digest', e.target.checked)} />{' '}
+            <b>أرسل لي كل صباح ملخصاً بالوظائف الجديدة التي تناسبني</b>
+          </label>
+          <p className="hint">رسالة واحدة في اليوم على بريد حسابك، فيها ما نزل من آخر ملخص فوق درجتك. لا شيء جديد؟ لا رسالة.</p>
         </div>
         </>}
 
