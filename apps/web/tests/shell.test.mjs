@@ -127,6 +127,8 @@ try {
   await page.evaluate(() => localStorage.setItem('qaddim:view', 'deck'));
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector('.deck .filters', { timeout: 20000 });
+  const need = (await page.locator('.deck-need, .deck-need-h').first().textContent().catch(() => '')).trim();
+  check('ما ينقص يُسمّى باسمه، لا «أكمل ملفك»', /ينقصك/.test(need) && !/أكمل ملفك/.test(need), need);
   check('الفلاتر فوق في عرض البطاقة الواحدة، بلا تمرير جانبي للصفحة',
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: `${shots}/shell-deck.png` });
@@ -164,6 +166,18 @@ try {
   await page.locator('.appbar-back').click();
   await page.waitForSelector('.account');
 
+  // الضبط ثلاث صفحات: ما أبحث عنه، التقديم التلقائي، حسابي وبياناتي
+  const pages = {};
+  for (const [hash, want] of [['settings', 'مجالاتك'], ['auto', 'قدّم عني'], ['data', 'احذف']]) {
+    await page.goto(base + '/#' + hash, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(700);
+    pages[hash] = (await page.locator('.app-wrap').textContent()).includes(want);
+  }
+  const searchHasDelete = await (async () => { await page.goto(base + '/#settings', { waitUntil: 'networkidle' }); await page.waitForTimeout(500); return (await page.locator('.app-wrap').textContent()).includes('احذف حسابي'); })();
+  check('الضبط ثلاث صفحات، وحذف الحساب ليس في صفحة البحث', pages.settings && pages.auto && pages.data && !searchHasDelete, JSON.stringify({ ...pages, searchHasDelete }));
+  await page.goto(base + '/#account', { waitUntil: 'networkidle' });
+  await page.waitForSelector('.account');
+
   // ٤) سطح المكتب: التبويبات فوق
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.waitForTimeout(300);
@@ -172,6 +186,10 @@ try {
   await page.screenshot({ path: `${shots}/shell-account-desk.png` });
   await page.setViewportSize({ width: 390, height: 844 });
 
+  // Six rows now stand above it: bring it to the middle of the screen, past the bottom bar, and
+  // close the messages from the steps before — as a person would before pressing it.
+  for (const x of await page.locator('.toast-x').all()) await x.click().catch(() => {});
+  await page.evaluate(() => document.querySelector('.account-out').scrollIntoView({ block: 'center' }));
   await page.locator('.account-out').click();
   await page.waitForSelector('.lp-nav', { timeout: 10000 }).catch(() => {});
   check('تسجيل الخروج يرجع للصفحة الرئيسية', (await page.locator('.lp-nav').count()) === 1);

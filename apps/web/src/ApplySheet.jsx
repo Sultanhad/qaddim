@@ -111,7 +111,7 @@ export default function ApplySheet({ profile, job, onClose }) {
 
       {!!missing.length && (
         <p className="faint" style={{ marginTop: 12 }}>
-          لم تكتبها بعد: {missing.map(([, l]) => l).join(' · ')} — أضفها من <a href="#settings">ملفك</a> لتظهر هنا.
+          لم تكتبها بعد: {missing.map(([, l]) => l).join(' · ')} — أضفها من <a href="#profile">ملفك</a> لتظهر هنا.
         </p>
       )}
 

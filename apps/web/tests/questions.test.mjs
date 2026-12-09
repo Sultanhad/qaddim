@@ -135,11 +135,12 @@ check('لا أخطاء في الصفحة', errors.length === 0, errors.join(' | 
   // that can apply at all.
   await admin(`/rest/v1/profiles?id=eq.${me.id}`, { method: 'PATCH', body: JSON.stringify({
     email_for_applications: email, phone: '0500000000', cv_path: `${me.id}/cv.pdf`, auto_apply: true }) });
-  await page.goto(base + '/#settings', { waitUntil: 'networkidle' });
+  // (Its own page since the settings were split: «التقديم التلقائي».)
+  await page.goto(base + '/#auto', { waitUntil: 'networkidle' });
   await page.reload({ waitUntil: 'networkidle' });
   const guess = page.locator('label', { hasText: 'وأجب عني ما لا جواب له' }).locator('input');
   await guess.waitFor({ timeout: 15000 });
-  check('المفتاح في الضبط، مفعَّل', await guess.isChecked());
+  check('المفتاح في «التقديم التلقائي»، مفعَّل', await guess.isChecked());
   await guess.uncheck();
   await page.locator('.formbar .btn-go').click();
   await page.waitForSelector('.banner-good, .banner-ok', { timeout: 15000 }).catch(() => {});

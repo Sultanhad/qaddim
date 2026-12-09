@@ -716,3 +716,8 @@ button.deck-auto { display: block; line-height: 1.6; }
   /* Flush on the bottom bar (56px and its border), so no strip of text shows between the two. */
   bottom: calc(57px + env(safe-area-inset-bottom, 0px));
 }
+
+/* The one thing missing, fixed where it is noticed: the CV card inside the jobs page. */
+.deck-need-cv { margin: 0 0 12px; }
+.deck-need-h { margin: 0 0 8px; font-size: 14px; font-weight: 700; color: var(--warn); }
+.deck-need-cv .cv-card { margin: 0; border-color: var(--warn); }

@@ -366,7 +366,9 @@ export default function App() {
         {route === 'applications' ? <Applications user={session.user} profile={profile} onProfile={setProfile} />
           : route === 'account' ? <Account user={session.user} profile={profile} onDone={setProfile} />
             : route === 'profile' ? <ApplyProfile user={session.user} profile={profile} onDone={setProfile} />
-              : route === 'settings' ? <Settings user={session.user} profile={profile} onDone={setProfile} />
+              : route === 'settings' ? <Settings user={session.user} profile={profile} onDone={setProfile} part="search" />
+                : route === 'auto' ? <Settings user={session.user} profile={profile} onDone={setProfile} part="auto" />
+                  : route === 'data' ? <DangerZone user={session.user} profile={profile} />
                 : <Jobs user={session.user} profile={profile} onProfile={setProfile} />}
       </div>
       <TabBar route={route} />
@@ -389,7 +391,7 @@ const TABS = [
   { id: 'account', label: 'الحساب', title: 'الحساب', icon: 'profile' }
 ];
 // Pages opened from the account, with the name their bar shows. Their tab is «الحساب».
-const UNDER_ACCOUNT = { profile: 'ملف التقديم', settings: 'البحث والتقديم', help: 'كيف يشتغل', privacy: 'الخصوصية' };
+const UNDER_ACCOUNT = { profile: 'ملف التقديم', settings: 'ما أبحث عنه', auto: 'التقديم التلقائي', data: 'حسابي وبياناتي', help: 'كيف يشتغل', privacy: 'الخصوصية' };
 const tabOf = (route) => (UNDER_ACCOUNT[route] ? 'account' : String(route).startsWith('job/') ? 'jobs' : route);
 
 function AppBar({ title, route, doc }) {
@@ -452,7 +454,9 @@ function Account({ user, profile, onDone }) {
     ['profile', 'profile', 'ملف التقديم', r.missingApply.length
       ? `ينقص: ${r.missingApply.slice(0, 2).map((f) => f.label).join('، ')}${r.missingApply.length > 2 ? ` +${r.missingApply.length - 2}` : ''}`
       : 'اسمك وجوالك وما تسأله الاستمارات ✓'],
-    ['settings', 'settings', 'البحث والتقديم التلقائي', 'مدنك ومجالاتك، وكم طلباً يرسل عنك في اليوم'],
+    ['settings', 'settings', 'ما أبحث عنه', 'مجالاتك ومدنك، وما تُخفيه'],
+    ['auto', 'apps', 'التقديم التلقائي', 'هل يقدّم عنك، ومتى، وكم طلباً في اليوم'],
+    ['data', 'shield', 'حسابي وبياناتي', 'ما نحفظه عنك، وحذف الحساب'],
     ['help', 'help', 'كيف يشتغل', 'الإضافة، والتقديم من الخادم'],
     ['privacy', 'shield', 'الخصوصية', 'ما نحفظ عنك ولماذا']
   ];
@@ -618,7 +622,7 @@ function Help() {
 
         <h2>قبل أن تطلقها</h2>
         <p className="muted">
-          الإرسال يُقرَّر من مكان واحد: <a href="#settings">الضبط</a> ← «وأرسل بنفسك». ما دام مطفأً تعبّي الإضافة
+          الإرسال يُقرَّر من مكان واحد: <a href="#auto">التقديم التلقائي</a> ← «وأرسل بنفسك». ما دام مطفأً تعبّي الإضافة
           الاستمارة وتتركها مفتوحة لك، فترى بعينك ما سيُرسل باسمك. وحين تشغّله، أول ثلاثة طلبات تبقى لك لتراها —
           إلا إن اخترت «أرسل من أول طلب».
         </p>
@@ -868,7 +872,7 @@ const GROUPS = APPLY_FIELDS.reduce((acc, f) => {
 
 // ───────────────────────────────────────────────────────────────── settings ──
 /** What you want to see, and how far the robot may go. Separate from who you are. */
-function Settings({ user, profile, onDone }) {
+function Settings({ user, profile, onDone, part = 'search' }) {
   const toast = useToast();
   const [form, setForm] = useState({
     fields: fieldsOf(profile), roles: profile.roles ?? [], skill_areas: profile.skill_areas ?? [],
@@ -930,7 +934,11 @@ function Settings({ user, profile, onDone }) {
 
   return (
     <>
+      {/* Two pages from one form: what to look for, and how far the robot may go. One page held
+          both and the button to delete the account, two thousand pixels apart. Each saves the
+          whole profile, so neither can undo the other. */}
       <form className="card" onSubmit={save}>
+        {part === 'search' && <>
         {scored && (
           <p className="tally"><b>{shown}</b> وظيفة ستظهر لك بهذا الضبط
             {shown === 0 && scored.length > 0 && <> · أقرب درجة {scored[0].score}</>}
@@ -998,8 +1006,9 @@ function Settings({ user, profile, onDone }) {
           <label htmlFor="exc">شركات لا تريد رؤيتها</label>
           <input id="exc" type="text" value={form.exclude_companies} onChange={(e) => set('exclude_companies', e.target.value)} />
         </div>
+        </>}
 
-        <hr className="rule" />
+        {part === 'auto' && <>
 
         <div className="field" style={{ marginBottom: 0 }}>
           <label>
@@ -1105,14 +1114,14 @@ function Settings({ user, profile, onDone }) {
           </div>
         )}
 
+        </>}
+
         {saved && <Banner kind="good">حُفظ ✓</Banner>}
         <div className="formbar">
           <button className="btn btn-go btn-lg" disabled={busy}>{busy ? '…' : 'احفظ'}</button>
-          {scored && <span className="faint">{shown} وظيفة بهذا الضبط</span>}
+          {scored && part === 'search' && <span className="faint">{shown} وظيفة بهذا الضبط</span>}
         </div>
       </form>
-
-      <DangerZone user={user} profile={profile} />
     </>
   );
 }
@@ -1475,7 +1484,11 @@ function Jobs({ user, profile, onProfile }) {
     counts={fieldCounts} dropped={found?.dropped} />;
   if (rows === null) return <>{bar}<Skeleton /><Skeleton /></>;
 
-  const nextStep = !r.done[1] ? 'أكمل ملفك لتقدّم'
+  // What stands between them and an application, by name. «أكمل ملفك» said there was something
+  // and left them to find it; most often it was only the CV, which can be chosen right here.
+  const missingNames = r.missingApply.map((f) => f.label);
+  const onlyCv = !r.done[1] && r.missingApply.length === 1 && r.missingApply[0].key === 'cv_path';
+  const nextStep = !r.done[1] ? `ينقصك لتقدّم: ${missingNames.slice(0, 3).join('، ')}${missingNames.length > 3 ? ` +${missingNames.length - 3}` : ''}`
     : !r.done[2] ? 'أجب ما يسأله أصحاب العمل'
       : 'فعّل «من الخادم» أو ثبّت الإضافة';
 
@@ -1507,7 +1520,9 @@ function Jobs({ user, profile, onProfile }) {
         {bar}
         {!online && <Banner kind="bad">لا اتصال بالشبكة — ما تضغطه الآن لن يُحفظ.</Banner>}
         {/* Only what stands in the way is said here; everything else lives in the list view. */}
-        {!ready && <a className="deck-need" href={r.done[1] && r.done[2] ? '#settings' : '#profile'}>{nextStep} ←</a>}
+        {!ready && (onlyCv
+          ? <div className="deck-need-cv"><p className="deck-need-h">ينقصك شيء واحد لتقدّم: سيرتك الذاتية</p><CvCard user={user} profile={profile} onDone={onProfile} /></div>
+          : <a className="deck-need" href={r.done[1] && r.done[2] ? '#auto' : '#profile'}>{nextStep} ←</a>)}
         {r.canApply && sends && <AutoQueueLine profile={profile} onProfile={onProfile} />}
         {needFor && (
           <div className="card" style={{ borderColor: 'var(--blue-soft)' }}>
@@ -1591,7 +1606,7 @@ function Jobs({ user, profile, onProfile }) {
       <Live open={catalog?.length ?? pool?.length ?? null} updatedAt={pool?.[0]?.last_seen} />
 
       <Ladder rungs={RUNGS} done={r.done} nextLabel={nextStep}
-        onNext={() => { location.hash = r.done[1] && r.done[2] ? 'settings' : 'profile'; }} />
+        onNext={() => { location.hash = r.done[1] && r.done[2] ? 'auto' : 'profile'; }} />
 
       {profile.auto_apply && (ext || server) && (
         <p className="faint" style={{ margin: '0 0 14px' }}>
@@ -1608,7 +1623,7 @@ function Jobs({ user, profile, onProfile }) {
             سيُفرغه. {browserKind() === 'chrome'
               ? 'ثبّت الإضافة ثم ارجع لهذه الصفحة.'
               : `الإضافة تعمل في Chrome على حاسب، وأنت الآن في ${BROWSER_AR[browserKind()]}.`}
-            {' '}<a href="#settings">أو فعّل «وقدّم من الخادم» في الضبط</a> — فيقدّم عنك بلا حاسب.
+            {' '}<a href="#auto">أو فعّل «وقدّم من الخادم» في التقديم التلقائي</a> — فيقدّم عنك بلا حاسب.
           </p>
         </div>
       )}
@@ -2016,7 +2031,7 @@ function AutoQueueLine({ profile, onProfile }) {
     return (
       <p className="deck-auto on">
         <span className="dot" /> <span>يقدّم عنك وحده على كل وظيفة من <b>{above}</b> فأعلى</span>
-        <a href="#settings">الحدّ</a>
+        <a href="#auto">الحدّ</a>
         <button type="button" className="linkish" disabled={busy} onClick={() => flip(false)}>{busy ? '…' : 'أوقفه'}</button>
       </p>
     );
@@ -2049,7 +2064,7 @@ function RunBar({ stats, paused, onPause }) {
       {queued > 0 && <span><b>{queued}</b> في الطابور</span>}
       {auto_today > 0 && <span><b>{auto_today}</b> دخلت وحدها اليوم</span>}
       {!auto_submit
-        ? <span className="off">الإرسال التلقائي مطفأ — <a href="#settings">شغّله</a></span>
+        ? <span className="off">الإرسال التلقائي مطفأ — <a href="#auto">شغّله</a></span>
         : submitting
           ? <span className="on"><span className="dot" /> يرسل وحده</span>
           : <span className="off">يعبّي ويتركها لك · {3 - approved} باقية قبل أن يرسل وحده</span>}
