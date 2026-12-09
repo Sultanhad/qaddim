@@ -231,6 +231,53 @@ check('Resilience', 'A failing board is recorded and the others still load',
   check('Parallel', 'One at a time still works', one.jobs.length === 2);
 }
 
+// Workday: one request at a time across tenants, a 429 waited out, and stored jobs not re-read.
+{
+  const fast = { workdayGapMs: 0, workdayBackoffMs: [5, 5] };
+  const listing = (n) => ({ jobPostings: Array.from({ length: n }, (_, i) => ({ title: 'Analyst ' + i, externalPath: `/job/Riyadh/Analyst_R${i}`, locationsText: 'Riyadh' })) });
+  const detail = (path) => ({ jobPostingInfo: { title: 'Analyst', jobReqId: path.split('_').pop(), location: 'Riyadh, Saudi Arabia', jobDescription: '<p>Plan.</p>' } });
+  const res = (status, body, after) => ({ ok: status < 400, status, headers: { get: (h) => (h === 'retry-after' ? after ?? null : null) }, json: async () => body });
+
+  // A 429 on the first search is waited out, and the board is still read in full.
+  let tries = 0;
+  const once429 = async (url, init) => {
+    if (init?.method === 'POST') { tries++; if (tries === 1) return res(429, {}); return res(200, JSON.parse(init.body).searchText === 'Saudi Arabia' ? listing(1) : { jobPostings: [] }); }
+    return res(200, detail(url));
+  };
+  const a = await fetchAll([{ system: 'workday', slug: 'acme.wd3/Careers', label: 'Acme' }], { fetchImpl: once429, ...fast });
+  check('Workday', 'A 429 is waited out and the board still answers', a.errors.length === 0 && a.jobs.length === 1, JSON.stringify(a.errors));
+
+  // A tenant that keeps refusing ends as an error for that board, not a hang and not a crash.
+  const always429 = async () => res(429, {}, '0');
+  const b = await fetchAll([{ system: 'workday', slug: 'acme.wd3/Careers', label: 'Acme' }], { fetchImpl: always429, ...fast });
+  check('Workday', 'A tenant that keeps refusing is an error for that board', b.errors.length === 1 && /429/.test(b.errors[0].error) && b.jobs.length === 0, JSON.stringify(b.errors));
+
+  // A job already stored with its text is not asked for again; a new one is.
+  const asked = [];
+  const count = async (url, init) => {
+    if (init?.method === 'POST') return res(200, JSON.parse(init.body).searchText === 'Saudi Arabia' ? listing(2) : { jobPostings: [] });
+    asked.push(url); return res(200, detail(url));
+  };
+  const { fnv1a, canonicalUrl } = await import('../src/text.js');
+  const storedId = 'j' + fnv1a(canonicalUrl('https://acme.wd3.myworkdayjobs.com/Careers/job/Riyadh/Analyst_R0')).toString(36);
+  const stored = new Map([[storedId, { title: 'Analyst (stored)', location: 'Riyadh, Saudi Arabia', source_job_id: 'R0', published_at: '2026-11-01' }]]);
+  const c = await fetchAll([{ system: 'workday', slug: 'acme.wd3/Careers', label: 'Acme' }], { fetchImpl: count, stored, ...fast });
+  const kept = c.jobs.find((j) => j.id === storedId);
+  check('Workday', 'A stored job is not re-read: only the new one costs a page', asked.length === 1 && /R1$/.test(asked[0]), asked.join(','));
+  check('Workday', 'And the stored one keeps what is stored, its text untouched', kept && kept.keep_description && kept.title === 'Analyst (stored)' && kept.country === 'sa', JSON.stringify(kept));
+
+  // Six boards in parallel, but never two Workday requests in flight at once.
+  let inFlight = 0, peak = 0;
+  const slowWd = async (url, init) => {
+    inFlight++; peak = Math.max(peak, inFlight); await new Promise((r) => setTimeout(r, 15)); inFlight--;
+    if (init?.method === 'POST') return res(200, JSON.parse(init.body).searchText === 'Saudi Arabia' ? listing(1) : { jobPostings: [] });
+    return res(200, detail(url));
+  };
+  const tenants = ['a', 'b', 'c', 'd'].map((t) => ({ system: 'workday', slug: `${t}co.wd3/Careers`, label: t }));
+  const d = await fetchAll(tenants, { fetchImpl: slowWd, concurrency: 6, ...fast });
+  check('Workday', 'Never two Workday requests at once, across tenants', peak === 1 && d.jobs.length === 4, `peak ${peak}, jobs ${d.jobs.length}`);
+}
+
 // SmartRecruiters: every country of the region, the text of each posting once, and nothing
 // stored half-read.
 {

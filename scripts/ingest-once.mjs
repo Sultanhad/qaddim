@@ -112,7 +112,16 @@ await db.from('job_sources').upsert(
 const sourceRows = await db.from('job_sources').select('id, system, slug, enabled').then(({ data }) => data ?? []);
 const sourceId = new Map(sourceRows.map((r) => [keyOf(r), r.id]));
 const off = new Set(sourceRows.filter((r) => r.enabled === false).map(keyOf));
-const boards = BOARDS.filter((b) => !off.has(keyOf(b)));
+// Workday is read once an hour, not every pass. Big employers post by the day, not by the quarter
+// hour, and four reads an hour from the same runner were what Workday started refusing (429 on 27
+// of 28 tenants from 1 Dec 2026). A board not read this pass is simply not heard from: nothing of
+// it is closed, and its jobs keep the last_seen of the pass that did read it.
+const WORKDAY = 'ingest:workday', WORKDAY_EVERY_MS = 55 * 60e3;
+const lastWorkday = await db.from('ops_heartbeat').select('at').eq('name', WORKDAY).maybeSingle()
+  .then(({ data }) => (data ? new Date(data.at).getTime() : 0));
+const readWorkday = env.QADDIM_WORKDAY === 'always' || Date.now() - lastWorkday >= WORKDAY_EVERY_MS;
+const boards = BOARDS.filter((b) => !off.has(keyOf(b)) && (readWorkday || b.system !== 'workday'));
+if (!readWorkday) console.log(`  Workday rests this pass (read ${Math.round((Date.now() - lastWorkday) / 60e3)} min ago)`);
 if (off.size) console.log(`  ${off.size} board(s) switched off in job_sources`);
 
 // Postings read one page each (SmartRecruiters, Oracle) are not read again once their text is
@@ -123,9 +132,16 @@ const described = new Set([
   ...(await everyRow(() => db.from('jobs').select('id').like('source', 'oracle:%').neq('description', '')))
 ].map((r) => r.id));
 
+// Workday jobs already stored with their text, with what a pass would otherwise re-read from
+// each job's page: Workday is then asked only for its search and for jobs it has not shown before.
+const stored = new Map((await everyRow(() => db.from('jobs')
+  .select('id, title, location, arrangement, published_at, source_job_id')
+  .like('source', 'workday:%').neq('description', ''))).map((r) => [r.id, r]));
+
 console.log(`reading ${boards.length} boards…`);
 const passStarted = new Date().toISOString();
-const { jobs, errors, partial, runs } = await fetchAll(boards, { pauseMs: 150, known: described });
+const { jobs, errors, partial, runs } = await fetchAll(boards, { pauseMs: 150, known: described, stored });
+if (readWorkday) await db.from('ops_heartbeat').upsert({ name: WORKDAY, at: new Date().toISOString(), detail: { boards: boards.filter((b) => b.system === 'workday').length } }, { onConflict: 'name' });
 for (const e of errors) console.warn('  ! ' + e.source + ': ' + e.error);
 for (const p of partial) console.warn('  ~ ' + p.source + ': ' + p.why);
 console.log(`  ${jobs.length} postings`);
@@ -146,12 +162,20 @@ const rows = jobs.map(rowOf);
 // text it already has written over with nothing: for those, the column is simply not sent.
 const fresh = jobs.filter((j) => !j.keep_description).map(rowOf);
 const kept = jobs.filter((j) => j.keep_description).map((j) => { const { description, ...rest } = rowOf(j); return rest; });
+// In slices of 200, each tried twice. One write of 3,800 rows ran past the database's statement
+// timeout on 9 Dec and the whole pass failed; a slice that fails now costs only its own rows,
+// which are written again next pass. Only if nothing at all was written does the pass stop.
+let wrote = 0, lost = 0;
 for (const batch of [fresh, kept]) {
-  if (!batch.length) continue;
-  const { error: upErr } = await db.from('jobs').upsert(batch, { onConflict: 'id' });
-  if (upErr) { console.error('upsert failed:', upErr.message); await finish(1); }
+  for (let i = 0; i < batch.length; i += 200) {
+    const slice = batch.slice(i, i + 200);
+    let { error: upErr } = await db.from('jobs').upsert(slice, { onConflict: 'id' });
+    if (upErr) ({ error: upErr } = await db.from('jobs').upsert(slice, { onConflict: 'id' }));
+    if (upErr) { lost += slice.length; console.warn('  ! upsert slice: ' + upErr.message); } else wrote += slice.length;
+  }
 }
-console.log(`  stored`);
+if (!wrote && lost) { console.error('upsert failed: nothing could be written'); await finish(1); }
+console.log(`  stored${lost ? ` (${lost} not written this pass)` : ''}`);
 
 // A posting the board still lists is a posting that still exists — that is what verifies it.
 // Rows carrying the lifecycle columns are only written when the database has them, so this
@@ -211,9 +235,15 @@ if (gone.length) await patchJobs(gone, { is_open: false, ...(HAS_LIFECYCLE ? { s
 // Postings whose board stopped answering are not closed — we simply did not hear. But one
 // that has not been seen for a month is not a live vacancy either, and 94 of them were being
 // offered to users, some dated 2021.
-const STALE_DAYS = 30;
+const STALE_DAYS = 30, STALE_IF_UNREACHABLE_DAYS = 60;
 const staleBefore = new Date(Date.now() - STALE_DAYS * 864e5).toISOString();
-const stale = await everyRow(() => db.from('jobs').select('id').eq('is_open', true).lt('last_seen', staleBefore));
+// A board that did not answer this pass has not said its jobs are gone — Workday refused
+// GitHub's runners for days in Dec 2026, and its jobs would have expired for our silence,
+// not theirs. Those get twice as long before they are let go.
+const unreachable = new Set(errors.map((e) => e.source));
+const longBefore = Date.now() - STALE_IF_UNREACHABLE_DAYS * 864e5;
+const stale = (await everyRow(() => db.from('jobs').select('id, source, last_seen').eq('is_open', true).lt('last_seen', staleBefore)))
+  .filter((j) => !unreachable.has(j.source) || new Date(j.last_seen).getTime() < longBefore);
 if (stale?.length) {
   await patchJobs(stale.map((x) => x.id), { is_open: false, ...(HAS_LIFECYCLE ? { status: 'expired', closed_at: now } : {}) });
   console.log(`  ${stale.length} expired (unseen for ${STALE_DAYS} days)`);

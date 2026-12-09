@@ -81,9 +81,18 @@ export async function searchJson(url, { limit = 20, offset = 0, searchText = '' 
         searchText: String(searchText).slice(0, 80)
       })
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).hostname}`);
+    if (!res.ok) throw httpError(res, new URL(url).hostname);
     return await res.json();
   } finally { if (timer) clearTimeout(timer); }
+}
+
+/** An HTTP failure that says what it was: the status, and how long the server asked us to wait. */
+function httpError(res, host) {
+  const e = new Error(`HTTP ${res.status} from ${host}`);
+  e.status = res.status;
+  const after = Number(res.headers?.get?.('retry-after'));
+  if (Number.isFinite(after) && after > 0) e.retryAfterMs = Math.min(after, 120) * 1000;
+  return e;
 }
 
 export function hostAllowed(host) {
@@ -102,7 +111,7 @@ export async function getJson(url, { fetchImpl = fetch, timeoutMs = 20000 } = {}
   const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   try {
     const res = await fetchImpl(url, { method: 'GET', signal: ctrl?.signal, headers: { accept: 'application/json' } });
-    if (!res.ok) throw new Error(`HTTP ${res.status} from ${host}`);
+    if (!res.ok) throw httpError(res, host);
     return await res.json();
   } finally { if (timer) clearTimeout(timer); }
 }
@@ -217,6 +226,31 @@ function icimsPlace(page, jp) {
   return [known(a.addressLocality), known(a.addressRegion), known(a.addressCountry)].filter(Boolean).join(', ') || known(a.streetAddress);
 }
 
+// ── Workday: one request at a time, across every tenant ──────────────────────
+// From 1 Dec 2026 Workday answered 27 of 28 tenants with 429 when asked from GitHub's runners,
+// though the same requests went through from elsewhere. Every tenant is a different host on the
+// same service, and the reader was asking several at once — six boards in parallel, and every
+// job's page on every pass. So: one Workday request at a time whatever the tenant, a pause
+// between them, and a 429 waited out (Retry-After when given, else 2s, 6s, 15s) before giving up.
+let workdayLine = Promise.resolve();
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function workdayCall(fn, opts) {
+  const gap = opts?.workdayGapMs ?? 400;
+  const backoff = opts?.workdayBackoffMs ?? [2000, 6000, 15000];
+  const turn = workdayLine.then(async () => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await fn(); }
+      catch (e) {
+        if (e?.status !== 429 || attempt >= backoff.length) throw e;
+        await wait(e.retryAfterMs ?? backoff[attempt] + Math.round(Math.random() * 500));
+      } finally { if (gap) await wait(gap); }
+    }
+  });
+  workdayLine = turn.catch(() => {});
+  return turn;
+}
+
 const ADAPTERS = {
   async ashby(slug, opts) {
     const j = await getJson(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(slug)}?includeCompensation=true`, opts);
@@ -315,7 +349,7 @@ const ADAPTERS = {
     const found = [], seenPaths = new Set();
     for (const term of terms) {
       for (let offset = 0; offset < 40 && found.length < wanted; offset += 20) {
-        const page = await searchJson(`${base}/jobs`, { limit: 20, offset, searchText: term }, opts);
+        const page = await workdayCall(() => searchJson(`${base}/jobs`, { limit: 20, offset, searchText: term }, opts), opts);
         const batch = page?.jobPostings ?? [];
         for (const x of batch) {
           if (x.externalPath && !seenPaths.has(x.externalPath)) { seenPaths.add(x.externalPath); found.push(x); }
@@ -330,9 +364,26 @@ const ADAPTERS = {
     for (const x of found.slice(0, wanted)) {
       const path = String(x.externalPath || '');
       if (!path) continue;
+      // A job already stored with its text is not read again: its public link is the tenant,
+      // the site and the search's own path (checked against Workday's externalUrl), which is
+      // all its id is made of. Re-reading every job's page every fifteen minutes was most of
+      // what Workday was asked, and most of why it stopped answering.
+      const url = `https://${tenantHost}.myworkdayjobs.com/${encodeURIComponent(site)}${path}`;
+      const had = opts?.stored?.get('j' + fnv1a(canonicalUrl(url)).toString(36));
+      if (had) {
+        const job = raw({
+          source: `workday:${slug}`, source_job_id: had.source_job_id || path.split('/').pop(),
+          title: had.title || x.title, company: opts?.label || tenantHost.split('.')[0],
+          location: had.location || x.locationsText || '', arrangement: had.arrangement,
+          description: '', url, published_at: had.published_at, salary: ''
+        });
+        job.keep_description = true;
+        out.push(job);
+        continue;
+      }
       let info = {};
       try {
-        const detail = await getJson(base + path, opts);
+        const detail = await workdayCall(() => getJson(base + path, opts), opts);
         info = detail?.jobPostingInfo ?? {};
       } catch {
         // The search listed it and its page would not load. It used to be stored anyway, from
