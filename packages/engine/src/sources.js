@@ -232,17 +232,31 @@ function icimsPlace(page, jp) {
 // same service, and the reader was asking several at once — six boards in parallel, and every
 // job's page on every pass. So: one Workday request at a time whatever the tenant, a pause
 // between them, and a 429 waited out (Retry-After when given, else 2s, 6s, 15s) before giving up.
+//
+// Measured from a laptop on 10 Dec: about 80 requests in six minutes, then 429 for every tenant
+// for several minutes — the limit is Workday's, across tenants, by volume. So once a 429 outlasts
+// its retries, Workday is left alone for the rest of the pass (`workdayResting`): asking the other
+// tenants only lengthens the refusal.
 let workdayLine = Promise.resolve();
+let workdayRestingUntil = 0;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Forget a rest from an earlier pass (tests, and a long-lived process). */
+export function resetWorkdayRest() { workdayRestingUntil = 0; }
+
 async function workdayCall(fn, opts) {
-  const gap = opts?.workdayGapMs ?? 400;
+  const gap = opts?.workdayGapMs ?? 1000;
   const backoff = opts?.workdayBackoffMs ?? [2000, 6000, 15000];
+  const restMs = opts?.workdayRestMs ?? 20 * 60e3;
   const turn = workdayLine.then(async () => {
+    if (Date.now() < workdayRestingUntil) {
+      const e = new Error('HTTP 429 — Workday resting after a refusal this pass'); e.status = 429; throw e;
+    }
     for (let attempt = 0; ; attempt++) {
       try { return await fn(); }
       catch (e) {
-        if (e?.status !== 429 || attempt >= backoff.length) throw e;
+        if (e?.status !== 429) throw e;
+        if (attempt >= backoff.length) { workdayRestingUntil = Date.now() + restMs; throw e; }
         await wait(e.retryAfterMs ?? backoff[attempt] + Math.round(Math.random() * 500));
       } finally { if (gap) await wait(gap); }
     }

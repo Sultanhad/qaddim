@@ -112,16 +112,17 @@ await db.from('job_sources').upsert(
 const sourceRows = await db.from('job_sources').select('id, system, slug, enabled').then(({ data }) => data ?? []);
 const sourceId = new Map(sourceRows.map((r) => [keyOf(r), r.id]));
 const off = new Set(sourceRows.filter((r) => r.enabled === false).map(keyOf));
-// Workday is read once an hour, not every pass. Big employers post by the day, not by the quarter
-// hour, and four reads an hour from the same runner were what Workday started refusing (429 on 27
-// of 28 tenants from 1 Dec 2026). A board not read this pass is simply not heard from: nothing of
-// it is closed, and its jobs keep the last_seen of the pass that did read it.
-const WORKDAY = 'ingest:workday', WORKDAY_EVERY_MS = 55 * 60e3;
-const lastWorkday = await db.from('ops_heartbeat').select('at').eq('name', WORKDAY).maybeSingle()
-  .then(({ data }) => (data ? new Date(data.at).getTime() : 0));
-const readWorkday = env.QADDIM_WORKDAY === 'always' || Date.now() - lastWorkday >= WORKDAY_EVERY_MS;
-const boards = BOARDS.filter((b) => !off.has(keyOf(b)) && (readWorkday || b.system !== 'workday'));
-if (!readWorkday) console.log(`  Workday rests this pass (read ${Math.round((Date.now() - lastWorkday) / 60e3)} min ago)`);
+// Workday: a quarter of its tenants each pass, so each is read once an hour and Workday is asked
+// about seven at a time instead of twenty-eight. Four reads an hour of every tenant from the same
+// runner were what Workday began refusing (429 on 27 of 28 from 1 Dec 2026); measured from a
+// laptop, its limit is across tenants and by volume. A board not read this pass is simply not
+// heard from: nothing of it is closed, and its jobs keep the last_seen of the pass that read it.
+const workdayBoards = BOARDS.filter((b) => b.system === 'workday');
+const slot = Math.floor(Date.now() / (15 * 60e3)) % 4;
+const workdayNow = new Set(env.QADDIM_WORKDAY === 'all' ? workdayBoards.map(keyOf)
+  : workdayBoards.filter((_, i) => i % 4 === slot).map(keyOf));
+const boards = BOARDS.filter((b) => !off.has(keyOf(b)) && (b.system !== 'workday' || workdayNow.has(keyOf(b))));
+console.log(`  Workday this pass: ${workdayNow.size} of ${workdayBoards.length} (quarter ${slot + 1} of 4)`);
 if (off.size) console.log(`  ${off.size} board(s) switched off in job_sources`);
 
 // Postings read one page each (SmartRecruiters, Oracle) are not read again once their text is
@@ -141,7 +142,6 @@ const stored = new Map((await everyRow(() => db.from('jobs')
 console.log(`reading ${boards.length} boards…`);
 const passStarted = new Date().toISOString();
 const { jobs, errors, partial, runs } = await fetchAll(boards, { pauseMs: 150, known: described, stored });
-if (readWorkday) await db.from('ops_heartbeat').upsert({ name: WORKDAY, at: new Date().toISOString(), detail: { boards: boards.filter((b) => b.system === 'workday').length } }, { onConflict: 'name' });
 for (const e of errors) console.warn('  ! ' + e.source + ': ' + e.error);
 for (const p of partial) console.warn('  ~ ' + p.source + ': ' + p.why);
 console.log(`  ${jobs.length} postings`);

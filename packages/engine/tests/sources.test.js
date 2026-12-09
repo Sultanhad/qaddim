@@ -1,6 +1,6 @@
 // Ingestion contract, checked against recorded shapes from the real boards.
 // No network: every response here is a fixture. Run: node packages/engine/tests/sources.test.js
-import { fetchAll, fetchSource, getJson, placeOf, ALLOWED_HOSTS, EMPLOYER_CAREER_HOSTS, BlockedHost, hostAllowed, fingerprintOf, linkHostAllowed, checkLink, probeUrlFor, searchPostAllowed, searchJson, autoApplyable, NOT_QUEUED, servesRegion } from '../src/sources.js';
+import { fetchAll, fetchSource, getJson, placeOf, ALLOWED_HOSTS, EMPLOYER_CAREER_HOSTS, BlockedHost, hostAllowed, fingerprintOf, linkHostAllowed, checkLink, probeUrlFor, searchPostAllowed, searchJson, autoApplyable, NOT_QUEUED, servesRegion, resetWorkdayRest } from '../src/sources.js';
 
 const results = [];
 const check = (g, n, c, d) => results.push({ g, n, pass: !!c, detail: c ? '' : String(d ?? '') });
@@ -247,10 +247,15 @@ check('Resilience', 'A failing board is recorded and the others still load',
   const a = await fetchAll([{ system: 'workday', slug: 'acme.wd3/Careers', label: 'Acme' }], { fetchImpl: once429, ...fast });
   check('Workday', 'A 429 is waited out and the board still answers', a.errors.length === 0 && a.jobs.length === 1, JSON.stringify(a.errors));
 
-  // A tenant that keeps refusing ends as an error for that board, not a hang and not a crash.
-  const always429 = async () => res(429, {}, '0');
-  const b = await fetchAll([{ system: 'workday', slug: 'acme.wd3/Careers', label: 'Acme' }], { fetchImpl: always429, ...fast });
-  check('Workday', 'A tenant that keeps refusing is an error for that board', b.errors.length === 1 && /429/.test(b.errors[0].error) && b.jobs.length === 0, JSON.stringify(b.errors));
+  // A tenant that keeps refusing ends as an error for that board, not a hang and not a crash —
+  // and Workday is then left alone: the next tenant is not even asked.
+  let asked429 = 0;
+  const always429 = async () => { asked429++; return res(429, {}, '0'); };
+  const b = await fetchAll([{ system: 'workday', slug: 'acme.wd3/Careers', label: 'Acme' }, { system: 'workday', slug: 'other.wd5/Jobs', label: 'Other' }],
+    { fetchImpl: always429, concurrency: 1, ...fast });
+  check('Workday', 'A tenant that keeps refusing is an error for that board', b.errors.length === 2 && /429/.test(b.errors[0].error) && b.jobs.length === 0, JSON.stringify(b.errors));
+  check('Workday', 'After a refusal that outlasts its retries, Workday is left alone for the pass', asked429 === 3 && /resting/.test(b.errors[1].error), `asked ${asked429} times`);
+  resetWorkdayRest();
 
   // A job already stored with its text is not asked for again; a new one is.
   const asked = [];
